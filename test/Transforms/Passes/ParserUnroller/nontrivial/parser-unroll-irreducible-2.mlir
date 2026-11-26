@@ -21,6 +21,7 @@
 // CHECK-LABEL: @test_irreducible
 module @test_irreducible {
     p4hir.parser @Irreducible(%cond: !b2)() {
+        %stack = p4hir.variable ["hs1"] : <!hs2>
         p4hir.state @start {
             p4hir.transition to @A
         }
@@ -38,7 +39,6 @@ module @test_irreducible {
             }
         }
         p4hir.state @B {
-            %stack = p4hir.variable ["hs1"] : <!hs2>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs2>
             p4hir.transition to @C
         }

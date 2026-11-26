@@ -22,6 +22,7 @@
 module @test_select_exit_before_oob {
     // CHECK: p4hir.parser @SelectExitParser
     p4hir.parser @SelectExitParser()() {
+        %stack = p4hir.variable ["stack"] : <!hs4>
         // CHECK: p4hir.state @start
         p4hir.state @start {
             p4hir.transition to @parse_loop
@@ -37,7 +38,6 @@ module @test_select_exit_before_oob {
         // CHECK:   } to @accept
         // CHECK-NOT: @parse_loop_3
         p4hir.state @parse_loop {
-            %stack = p4hir.variable ["stack"] : <!hs4>
             %nextIdx_ref = p4hir.struct_field_ref %stack["nextIndex"] : <!hs4>
             %nextIdx = p4hir.read %nextIdx_ref : <!b32i>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs4>

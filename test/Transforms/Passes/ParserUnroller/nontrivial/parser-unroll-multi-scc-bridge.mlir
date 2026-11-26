@@ -68,11 +68,11 @@
 
 module @test_multi_scc_bridge {
     p4hir.parser @MultiSccBridge(%cond: !b1)() {
+        %stack = p4hir.variable ["hs"] : <!hs4>
         p4hir.state @start {
             p4hir.transition to @A
         }
         p4hir.state @A {
-            %stack = p4hir.variable ["hs"] : <!hs4>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs4>
             p4hir.transition_select %cond : !b1 {
                 p4hir.select_case {
@@ -90,7 +90,6 @@ module @test_multi_scc_bridge {
             p4hir.transition to @B
         }
         p4hir.state @B {
-            %stack = p4hir.variable ["hs"] : <!hs4>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs4>
             p4hir.transition_select %cond : !b1 {
                 p4hir.select_case {

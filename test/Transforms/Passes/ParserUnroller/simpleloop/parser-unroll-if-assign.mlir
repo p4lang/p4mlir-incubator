@@ -34,6 +34,7 @@
 // CHECK:   } to @start_outOfBound_0
 module @test_if_assign {
     p4hir.parser @IfAssign(%cond: !p4hir.bool)() {
+        %stack = p4hir.variable ["stack"] : <!hs4>
         p4hir.state @start {
             %counter = p4hir.variable ["counter"] : <!b32i>
             %zero = p4hir.const #int0_b32i
@@ -42,7 +43,6 @@ module @test_if_assign {
         }
         p4hir.state @loop {
             %counter = p4hir.variable ["counter"] : <!b32i>
-            %stack = p4hir.variable ["stack"] : <!hs4>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs4>
             p4hir.if %cond {
                 %five = p4hir.const #int5_b32i

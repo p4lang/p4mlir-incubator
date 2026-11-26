@@ -14,7 +14,7 @@
 // CHECK-LABEL: @test_block_arg_stack
 module @test_block_arg_stack {
     // CHECK: p4hir.parser @ArgStackParser
-    p4hir.parser @ArgStackParser(%hdrs: !p4hir.ref<!hdrs>)() {
+    p4hir.parser @ArgStackParser(%hdrs: !p4hir.ref<!hdrs> {p4hir.dir = #p4hir<dir out>})() {
         // CHECK: p4hir.state @start
         p4hir.state @start {
             p4hir.transition to @loop

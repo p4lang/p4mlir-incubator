@@ -21,6 +21,7 @@
 // CHECK-LABEL: @test_disjoint_cycles
 module @test_disjoint_cycles {
     p4hir.parser @DisjointCycles(%cond: !b2)() {
+        %stack = p4hir.variable ["hs1"] : <!hs2>
         p4hir.state @start {
             p4hir.transition to @A
         }
@@ -45,7 +46,6 @@ module @test_disjoint_cycles {
             }
         }
         p4hir.state @B {
-            %stack = p4hir.variable ["hs1"] : <!hs2>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs2>
             p4hir.transition to @A
         }

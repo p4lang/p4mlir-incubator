@@ -25,6 +25,7 @@
 // CHECK:   } to @x
 module @test_name_type_mismatch {
     p4hir.parser @NameTypeMismatch()() {
+        %stack = p4hir.variable ["stack"] : <!hs4>
         p4hir.state @start {
             %t = p4hir.variable ["t"] : <!b8i>
             %seven = p4hir.const #int7_b8i
@@ -33,7 +34,6 @@ module @test_name_type_mismatch {
         }
         p4hir.state @loop {
             %t = p4hir.variable ["t"] : <!b32i>
-            %stack = p4hir.variable ["stack"] : <!hs4>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs4>
             %tVal = p4hir.read %t : <!b32i>
             p4hir.transition_select %tVal : !b32i {

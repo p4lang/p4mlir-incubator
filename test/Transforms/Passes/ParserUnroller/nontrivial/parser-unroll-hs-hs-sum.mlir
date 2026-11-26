@@ -25,6 +25,8 @@
 module @test_hs_hs_sum_exit {
     // CHECK: p4hir.parser @HsHsSumParser
     p4hir.parser @HsHsSumParser()() {
+        %stack1 = p4hir.variable ["stack1"] : <!hs4>
+        %stack2 = p4hir.variable ["stack2"] : <!hs8>
         // CHECK: p4hir.state @start
         p4hir.state @start {
             p4hir.transition to @parse_loop
@@ -43,12 +45,10 @@ module @test_hs_hs_sum_exit {
         // CHECK:   } to @accept
         // CHECK-NOT: @parse_loop_3
         p4hir.state @parse_loop {
-            %stack1 = p4hir.variable ["stack1"] : <!hs4>
             %ni1_ref = p4hir.struct_field_ref %stack1["nextIndex"] : <!hs4>
             %ni1 = p4hir.read %ni1_ref : <!b32i>
             p4hir.header_stack_extract_next %stack1 : !p4hir.ref<!hs4>
 
-            %stack2 = p4hir.variable ["stack2"] : <!hs8>
             %ni2_ref = p4hir.struct_field_ref %stack2["nextIndex"] : <!hs8>
             %ni2 = p4hir.read %ni2_ref : <!b32i>
             p4hir.header_stack_extract_next %stack2 : !p4hir.ref<!hs8>

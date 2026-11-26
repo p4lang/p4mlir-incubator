@@ -30,6 +30,7 @@
 module @test_inout_call {
     p4hir.func @set_five(!p4hir.ref<!b32i> {p4hir.dir = #inout, p4hir.param_name = "x"})
     p4hir.parser @InoutCall()() {
+        %stack = p4hir.variable ["stack"] : <!hs4>
         p4hir.state @start {
             %counter = p4hir.variable ["counter"] : <!b32i>
             %zero = p4hir.const #int0_b32i
@@ -38,7 +39,6 @@ module @test_inout_call {
         }
         p4hir.state @loop {
             %counter = p4hir.variable ["counter"] : <!b32i>
-            %stack = p4hir.variable ["stack"] : <!hs4>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs4>
             p4hir.scope {
                 %x_inout_arg = p4hir.variable ["x_inout_arg", init] : <!b32i>

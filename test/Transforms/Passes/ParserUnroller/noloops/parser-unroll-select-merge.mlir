@@ -32,6 +32,7 @@
 // CHECK:   } to @y
 module @test_select_merge {
     p4hir.parser @SelectMerge(%cond: !b1)() {
+        %v = p4hir.variable ["v"] : <!b32i>
         p4hir.state @start {
             p4hir.transition_select %cond : !b1 {
                 p4hir.select_case {
@@ -46,19 +47,16 @@ module @test_select_merge {
             }
         }
         p4hir.state @a {
-            %v = p4hir.variable ["v"] : <!b32i>
             %one = p4hir.const #int1_b32i
             p4hir.assign %one, %v : <!b32i>
             p4hir.transition to @c
         }
         p4hir.state @b {
-            %v = p4hir.variable ["v"] : <!b32i>
             %two = p4hir.const #int2_b32i
             p4hir.assign %two, %v : <!b32i>
             p4hir.transition to @c
         }
         p4hir.state @c {
-            %v = p4hir.variable ["v"] : <!b32i>
             %vVal = p4hir.read %v : <!b32i>
             p4hir.transition_select %vVal : !b32i {
                 p4hir.select_case {

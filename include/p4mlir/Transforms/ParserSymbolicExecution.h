@@ -16,32 +16,31 @@
 #include "mlir/IR/Attributes.h"
 #include "mlir/IR/BuiltinAttributes.h"
 #include "mlir/Support/LogicalResult.h"
+#include "p4mlir/Dialect/P4HIR/FieldPath.h"
 #include "p4mlir/Dialect/P4HIR/P4HIR_Ops.h"
 
 namespace P4::P4MLIR {
 
+// A field of a variable: the variable's id and the field path within its type.
 class StackId {
  public:
     StackId() = default;
+    StackId(unsigned base, P4HIR::FieldPath path) : base(base), path(path) {}
 
-    static StackId make(mlir::MLIRContext *context, int64_t base,
-                        llvm::ArrayRef<int64_t> path);
-
-    bool operator==(const StackId &rhs) const { return attribute == rhs.attribute; }
-    bool operator!=(const StackId &rhs) const { return attribute != rhs.attribute; }
+    bool operator==(const StackId &rhs) const { return base == rhs.base && path == rhs.path; }
+    bool operator!=(const StackId &rhs) const { return !(*this == rhs); }
     bool operator<(const StackId &rhs) const;
     bool overlaps(const StackId &rhs) const;
-    StackId child(int64_t field) const;
+    StackId child(unsigned field) const { return StackId(base, path[field]); }
+    unsigned getBase() const { return base; }
 
-    std::string render() const;
-
-    mlir::Attribute asAttribute() const { return attribute; }
-    explicit operator bool() const { return static_cast<bool>(attribute); }
+    mlir::Attribute asAttribute() const;
+    explicit operator bool() const { return static_cast<bool>(path); }
 
  private:
     friend struct llvm::DenseMapInfo<StackId>;
-    explicit StackId(mlir::DenseI64ArrayAttr attr) : attribute(attr) {}
-    mlir::DenseI64ArrayAttr attribute;
+    unsigned base = 0;
+    P4HIR::FieldPath path;
 };
 
 }  // namespace P4::P4MLIR
@@ -50,15 +49,16 @@ namespace llvm {
 template <>
 struct DenseMapInfo<P4::P4MLIR::StackId> {
     static P4::P4MLIR::StackId getEmptyKey() {
-        return P4::P4MLIR::StackId(mlir::DenseI64ArrayAttr(
-            DenseMapInfo<mlir::Attribute>::getEmptyKey().getImpl()));
+        return P4::P4MLIR::StackId(DenseMapInfo<unsigned>::getEmptyKey(),
+                                   DenseMapInfo<P4::P4MLIR::P4HIR::FieldPath>::getEmptyKey());
     }
     static P4::P4MLIR::StackId getTombstoneKey() {
-        return P4::P4MLIR::StackId(mlir::DenseI64ArrayAttr(
-            DenseMapInfo<mlir::Attribute>::getTombstoneKey().getImpl()));
+        return P4::P4MLIR::StackId(DenseMapInfo<unsigned>::getTombstoneKey(),
+                                   DenseMapInfo<P4::P4MLIR::P4HIR::FieldPath>::getTombstoneKey());
     }
     static unsigned getHashValue(const P4::P4MLIR::StackId &id) {
-        return DenseMapInfo<mlir::Attribute>::getHashValue(id.attribute);
+        return llvm::hash_combine(
+            id.base, DenseMapInfo<P4::P4MLIR::P4HIR::FieldPath>::getHashValue(id.path));
     }
     static bool isEqual(const P4::P4MLIR::StackId &lhs, const P4::P4MLIR::StackId &rhs) {
         return lhs == rhs;
@@ -117,13 +117,17 @@ struct StackFields {
     StackId dataKey;
     StackId nextIndexKey;
     mlir::Type nextIndexType;
+    size_t size;
 };
 
 class StackNumbering {
  public:
     unsigned forValue(mlir::Value base) {
         auto [it, inserted] = valueIds.try_emplace(base, nextId);
-        if (inserted) ++nextId;
+        if (inserted) {
+            ++nextId;
+            baseValues.push_back(base);
+        }
         return it->second;
     }
 
@@ -137,11 +141,11 @@ class StackNumbering {
     ValueMap interpretState(P4HIR::ParserStateOp state, ValueMap valueMap,
                             llvm::function_ref<void(mlir::Operation *, const ValueMap &)> onAccess);
     ValueMap initialValueMap() const;
+    void declareVariable(P4HIR::VariableOp variable, ValueMap &valueMap);
+    void forgetStateLocals(P4HIR::ParserStateOp state, ValueMap &valueMap);
 
     void collectVarsInIndex(mlir::Value value, llvm::DenseSet<StackId> &out);
-    llvm::DenseSet<StackId> collectIndexVars(P4HIR::ParserOp parser);
-
-    void canonicalizeParserVariables(P4HIR::ParserOp parser);
+    llvm::DenseSet<StackId> collectIndexVars(P4HIR::ParserStateOp state);
 
     mlir::FailureOr<llvm::SmallVector<StackAccess>> computeStackAccesses(
         P4HIR::ParserStateOp state);
@@ -155,9 +159,14 @@ class StackNumbering {
     StackFields registerStack(StackId stackKey, P4HIR::HeaderStackType stackType);
 
     llvm::DenseMap<mlir::Value, unsigned> valueIds;
+    // Value numbered by each base id, the first one seen for clones sharing an id.
+    llvm::SmallVector<mlir::Value> baseValues;
     unsigned nextId = 0;
     llvm::SmallVector<StackFields> stacks;
 };
+
+// True if op runs only on some executions of its parser state, e.g. inside a p4hir.if.
+bool isConditionalInState(mlir::Operation *op);
 
 using AccessMap = llvm::DenseMap<P4HIR::ParserStateOp, llvm::SmallVector<StackAccess>>;
 
@@ -179,6 +188,8 @@ struct SymbolicResult {
     llvm::DenseMap<VisitedKey, unsigned> outOfBoundIndex;
     // States entered from a loop that is not unrolled; their original op stays generic.
     llvm::DenseSet<P4HIR::ParserStateOp> genericStates;
+    // Head of a loop that needs more than the maximum number of iterations; the run was aborted.
+    P4HIR::ParserStateOp tooDeepLoop;
 
     static VisitedKey makeVisitedKey(mlir::MLIRContext *context, P4HIR::ParserStateOp state,
                                      const ValueMap &valueMap);
@@ -186,21 +197,27 @@ struct SymbolicResult {
 
 using RelevantKeysProvider =
     llvm::function_ref<const llvm::DenseSet<StackId> &(P4HIR::ParserStateOp)>;
+// Head of the unrolled loop containing a state, null if the state is in none.
+using LoopHeadProvider = llvm::function_ref<P4HIR::ParserStateOp(P4HIR::ParserStateOp)>;
 
 class SymbolicExecution {
  public:
     SymbolicExecution(P4HIR::ParserOp parser, StackNumbering &numbering,
-                      RelevantKeysProvider getRelevantKeys, unsigned limit,
+                      RelevantKeysProvider getRelevantKeys, LoopHeadProvider getLoopHead,
+                      unsigned maxIterations, unsigned limit,
                       const llvm::DenseSet<P4HIR::ParserStateOp> &skipStates = {});
     SymbolicResult run();
 
  private:
     llvm::SmallVector<P4HIR::ParserStateOp> resolveSuccessors(
         P4HIR::ParserStateOp state, const ValueMap &valueMap);
+    P4HIR::ParserStateOp findTooDeepLoop(const SymbolicResult &result);
 
     P4HIR::ParserOp parser;
     StackNumbering &numbering;
     RelevantKeysProvider getRelevantKeys;
+    LoopHeadProvider getLoopHead;
+    unsigned maxIterations;
     unsigned limit;
     llvm::DenseSet<P4HIR::ParserStateOp> skipStates;
 };

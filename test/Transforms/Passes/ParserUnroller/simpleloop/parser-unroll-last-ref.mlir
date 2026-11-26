@@ -34,16 +34,15 @@
 // CHECK:   } to @start_outOfBound_0
 module @test_last_ref {
     p4hir.parser @LastRef(%cond: !b1)() {
+        %stack = p4hir.variable ["stack"] : <!hs4>
         p4hir.state @start {
             p4hir.transition to @a
         }
         p4hir.state @a {
-            %stack = p4hir.variable ["stack"] : <!hs4>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs4>
             p4hir.transition to @b
         }
         p4hir.state @b {
-            %stack = p4hir.variable ["stack"] : <!hs4>
             %nextIdx_ref = p4hir.struct_field_ref %stack["nextIndex"] : <!hs4>
             %nextIdx = p4hir.read %nextIdx_ref : <!b32i>
             %data_ref = p4hir.struct_field_ref %stack["data"] : <!hs4>

@@ -19,6 +19,7 @@
 // CHECK-LABEL: @test_loopless_merge
 module @test_loopless_merge {
     p4hir.parser @LooplessMerge(%cond: !b1)() {
+        %stack = p4hir.variable ["stack"] : <!hs4>
         // CHECK: p4hir.state @start
         // CHECK:   } to @a
         // CHECK:   } to @mid
@@ -39,7 +40,6 @@ module @test_loopless_merge {
         // CHECK:   p4hir.header_stack_extract_next
         // CHECK:   p4hir.transition to @mid_1
         p4hir.state @a {
-            %stack = p4hir.variable ["stack"] : <!hs4>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs4>
             p4hir.transition to @mid
         }
@@ -47,7 +47,6 @@ module @test_loopless_merge {
         // CHECK:   p4hir.header_stack_extract_next
         // CHECK:   p4hir.transition to @accept
         p4hir.state @mid {
-            %stack = p4hir.variable ["stack"] : <!hs4>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs4>
             p4hir.transition to @accept
         }

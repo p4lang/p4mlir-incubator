@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <functional>
-#include <limits>
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
@@ -14,6 +13,7 @@
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/IRMapping.h"
 #include "mlir/IR/Matchers.h"
+#include "mlir/IR/PatternMatch.h"
 #include "mlir/IR/SymbolTable.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "p4mlir/Dialect/P4HIR/P4HIR_Attrs.h"
@@ -84,6 +84,79 @@ static llvm::DenseMap<P4HIR::ParserStateOp, llvm::DenseSet<P4HIR::ParserStateOp>
         for (auto stateOp : members) result[stateOp] = members;
     }
     return result;
+}
+
+// Replace `if` in a parser state with states: the code before the if selects on the condition
+// between a state with the then branch and one with the else branch, both join the code after it.
+// The unroller then tracks each branch separately, like p4c does for ifs in parsers.
+static bool splitIf(mlir::IRRewriter &rewriter, P4HIR::IfOp ifOp) {
+    IRUtils::SplitStateRewriter splitter(rewriter, ifOp);
+    if (failed(splitter.init())) {
+        splitter.cancel();
+        return false;
+    }
+    auto thenState = splitter.createJoinSubState("true", &ifOp.getThenRegion().front());
+    P4HIR::ParserStateOp elseState = splitter.getPostState();
+    if (!ifOp.getElseRegion().empty())
+        elseState = splitter.createJoinSubState("false", &ifOp.getElseRegion().front());
+
+    mlir::Location loc = ifOp.getLoc();
+    auto *context = rewriter.getContext();
+    rewriter.setInsertionPointToEnd(splitter.getPreState().getBlock());
+    auto select = P4HIR::ParserTransitionSelectOp::create(rewriter, loc,
+                                                          mlir::ValueRange{ifOp.getCondition()});
+    rewriter.setInsertionPointToStart(&select.getBody().emplaceBlock());
+    P4HIR::ParserSelectCaseOp::create(
+        rewriter, loc,
+        [&](mlir::OpBuilder &builder, mlir::Location caseLoc) {
+            auto trueValue =
+                P4HIR::ConstOp::create(builder, caseLoc, P4HIR::BoolAttr::get(context, true));
+            auto set = P4HIR::SetOp::create(builder, caseLoc, mlir::ValueRange{trueValue});
+            P4HIR::YieldOp::create(builder, caseLoc, mlir::ValueRange{set.getResult()});
+        },
+        thenState.getSymbolRef());
+    P4HIR::ParserSelectCaseOp::create(
+        rewriter, loc,
+        [&](mlir::OpBuilder &builder, mlir::Location caseLoc) {
+            auto everything =
+                P4HIR::ConstOp::create(builder, caseLoc, P4HIR::UniversalSetAttr::get(context));
+            P4HIR::YieldOp::create(builder, caseLoc, mlir::ValueRange{everything.getResult()});
+        },
+        elseState.getSymbolRef());
+    splitter.finalize();
+    return true;
+}
+
+// Split ifs that advance a header stack in states of parser loops, one at a time until none is
+// left; the states created by a split belong to the same loop.
+static void splitLoopIfs(P4HIR::ParserOp parser) {
+    mlir::IRRewriter rewriter(parser.getContext());
+    llvm::DenseSet<P4HIR::IfOp> failed;
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        auto sccs = collectSCCs(parser);
+        for (auto stateOp : parser.states()) {
+            if (!sccs.contains(stateOp)) continue;
+            P4HIR::IfOp target;
+            stateOp.getBlock()->walk<mlir::WalkOrder::PreOrder>([&](P4HIR::IfOp ifOp) {
+                if (failed.contains(ifOp) || ifOp.getNumResults() != 0 ||
+                    !IRUtils::canSplitBlockAt(stateOp.getBlock(), ifOp))
+                    return mlir::WalkResult::skip();
+                bool advances = false;
+                ifOp.walk([&](P4HIR::HeaderStackExtractNextOp) { advances = true; });
+                if (!advances) return mlir::WalkResult::skip();
+                target = ifOp;
+                return mlir::WalkResult::interrupt();
+            });
+            if (!target) continue;
+            if (!splitIf(rewriter, target)) {
+                failed.insert(target);
+            }
+            changed = true;
+            break;
+        }
+    }
 }
 
 struct LoopInfo {
@@ -160,8 +233,8 @@ static llvm::SmallVector<PendingSCC> collectPendingSCCs(
 
 // Combined stack accesses among states belonging to the SCC.
 static llvm::SmallVector<StackAccess> combineSCCAccesses(
-    P4HIR::ParserOp parser, P4HIR::ParserStateOp loopHead,
-    const llvm::DenseSet<P4HIR::ParserStateOp> &sccSet, const AccessMap &stateAccesses) {
+    P4HIR::ParserOp parser, const llvm::DenseSet<P4HIR::ParserStateOp> &sccSet,
+    const AccessMap &stateAccesses) {
     llvm::SmallVector<StackAccess> combined;
     for (auto stateOp : parser.states()) {
         if (!sccSet.contains(stateOp)) continue;
@@ -175,13 +248,6 @@ static llvm::SmallVector<StackAccess> combineSCCAccesses(
                 continue;
             }
             existing->count = std::max(existing->count, access.count);
-            if (existing->size != access.size) {
-                loopHead.emitWarning()
-                    << "header stack '" << access.key.render()
-                    << "' appears with conflicting sizes in the same SCC; "
-                       "using the smaller bound";
-                existing->size = std::min(existing->size, access.size);
-            }
         }
     }
     return combined;
@@ -191,12 +257,19 @@ static llvm::SmallVector<StackAccess> combineSCCAccesses(
 static void acceptLoopSCC(SCCInfo &scc, const PendingSCC &candidate, P4HIR::ParserOp parser,
                           const AccessMap &stateAccesses,
                           const llvm::DenseSet<P4HIR::ParserStateOp> &untrackable,
-                          unsigned maxUnrollDepth) {
+                          const llvm::DenseSet<P4HIR::ParserStateOp> &tooDeep,
+                          StackNumbering &numbering) {
     P4HIR::ParserStateOp loopHead = candidate.head;
     const auto &sccSet = candidate.members;
 
     auto reject = [&] { scc.rejectedMembers.insert(sccSet.begin(), sccSet.end()); };
 
+    // Check whether there aren't conflicted cases where only part of the loop is too deep..
+    // I'm not sure if we care about partial unrolling so I'll postpone this
+    if (tooDeep.contains(loopHead)) {
+        reject();
+        return;
+    }
     for (auto stateOp : sccSet) {
         if (untrackable.contains(stateOp)) {
             reject();
@@ -204,34 +277,23 @@ static void acceptLoopSCC(SCCInfo &scc, const PendingSCC &candidate, P4HIR::Pars
         }
     }
 
-    auto combined = combineSCCAccesses(parser, loopHead, sccSet, stateAccesses);
+    auto combined = combineSCCAccesses(parser, sccSet, stateAccesses);
     bool advances =
         llvm::any_of(combined, [](const StackAccess &access) { return access.count > 0; });
-    if (!advances) {
-        bool hasSelect = llvm::any_of(sccSet, [](P4HIR::ParserStateOp stateOp) {
-            return mlir::isa<P4HIR::ParserTransitionSelectOp>(stateOp.getNextTransition());
-        });
-	// If the loop has no header stack and no select backedge, then it is infinite.
-        if (!hasSelect) {
-            loopHead.emitWarning()
-                << "parser loop at state '" << loopHead.getName()
-                << "' has no header stack operations and no select exit condition; "
-                   "cannot unroll";
-            reject();
-            return;
-        }
-    } else {
-        size_t minSize = std::numeric_limits<size_t>::max();
-        for (auto &access : combined)
-            if (access.count > 0) minSize = std::min(minSize, access.size);
-        if (minSize > maxUnrollDepth) {
-            loopHead.emitWarning()
-                << "parser loop at state '" << loopHead.getName() << "' would unroll to depth "
-                << minSize << " (> " << maxUnrollDepth
-                << "); skipping. Reduce header stack size or raise the limit.";
-            reject();
-            return;
-        }
+    bool hasSelect = llvm::any_of(sccSet, [](P4HIR::ParserStateOp stateOp) {
+        return mlir::isa<P4HIR::ParserTransitionSelectOp>(stateOp.getNextTransition());
+    });
+    bool hasIndexVars = llvm::any_of(sccSet, [&](P4HIR::ParserStateOp stateOp) {
+        return !numbering.collectIndexVars(stateOp).empty();
+    });
+    // If the loop has no header stack, no select backedge, and no stack index variables, then
+    // it is infinite.
+    if (!advances && !hasSelect && !hasIndexVars) {
+        loopHead.emitWarning() << "parser loop at state '" << loopHead.getName()
+                               << "' has no header stack operations, no index counter and "
+                                  "no select exit condition; cannot unroll";
+        reject();
+        return;
     }
 
     scc.loops.push_back({loopHead, sccSet, std::move(combined)});
@@ -256,8 +318,7 @@ static llvm::SmallVector<StackAccess> reachable(
 
 // Per-state keys that specialise clones: index variables and nextIndex of stacks used later.
 static void computeStateInfo(P4HIR::ParserOp parser, SCCInfo &scc, const AccessMap &stateAccesses,
-                             const llvm::DenseSet<StackId> &indexVars,
-                             const StackNumbering &numbering) {
+                             StackNumbering &numbering) {
     for (auto [loopIndex, loop] : llvm::enumerate(scc.loops))
         for (auto stateOp : loop.members)
             scc.stateInfo[stateOp].loopIndex = static_cast<int>(loopIndex);
@@ -269,28 +330,35 @@ static void computeStateInfo(P4HIR::ParserOp parser, SCCInfo &scc, const AccessM
         if (it == stateAccesses.end()) return {};
         return it->second;
     };
+    llvm::DenseMap<P4HIR::ParserStateOp, llvm::DenseSet<StackId>> stateIndexVars;
+    for (auto stateOp : parser.states())
+        stateIndexVars[stateOp] = numbering.collectIndexVars(stateOp);
     for (auto stateOp : parser.states()) {
         if (stateOp.isTerminal()) continue;
         if (scc.rejectedMembers.contains(stateOp)) continue;
         auto &info = scc.stateInfo[stateOp];
         auto stacks = info.loopIndex >= 0 ? scc.loops[info.loopIndex].combinedAccesses
                                           : reachable(stateOp, accessesFor);
-        info.relevantKeys = indexVars;
+        llvm::df_iterator_default_set<llvm::GraphTraits<P4HIR::ParserOp>::NodeRef> visited;
+        for (auto reachedState : llvm::depth_first_ext(stateOp, visited)) {
+            auto &indexVars = stateIndexVars[mlir::cast<P4HIR::ParserStateOp>(reachedState)];
+            info.relevantKeys.insert(indexVars.begin(), indexVars.end());
+        }
         for (auto &access : stacks) info.relevantKeys.insert(numbering.getNextIndexKey(access.key));
     }
 }
 
 // Structurize loop data into SCC kernels.
-static SCCInfo buildSCCInfo(
-    P4HIR::ParserOp parser, const AccessMap &stateAccesses,
-    const llvm::DenseSet<P4HIR::ParserStateOp> &untrackable,
-    const llvm::DenseMap<P4HIR::ParserStateOp, unsigned> &declarationPos,
-    unsigned maxUnrollDepth, StackNumbering &numbering) {
+static SCCInfo buildSCCInfo(P4HIR::ParserOp parser, const AccessMap &stateAccesses,
+                            const llvm::DenseSet<P4HIR::ParserStateOp> &untrackable,
+                            const llvm::DenseSet<P4HIR::ParserStateOp> &tooDeep,
+                            const llvm::DenseMap<P4HIR::ParserStateOp, unsigned> &declarationPos,
+                            StackNumbering &numbering) {
     SCCInfo scc;
     auto pending = collectPendingSCCs(parser, declarationPos);
     for (auto &candidate : pending)
-        acceptLoopSCC(scc, candidate, parser, stateAccesses, untrackable, maxUnrollDepth);
-    computeStateInfo(parser, scc, stateAccesses, numbering.collectIndexVars(parser), numbering);
+        acceptLoopSCC(scc, candidate, parser, stateAccesses, untrackable, tooDeep, numbering);
+    computeStateInfo(parser, scc, stateAccesses, numbering);
     return scc;
 }
 
@@ -438,17 +506,17 @@ static void eraseDeadOps(llvm::SetVector<mlir::Operation *> &candidates) {
     }
 }
 
-// Fold stack indices and values computed from nextIndex that evaluate to a constant
-// into ConstOps, except inside header_stack_extract_next. With rejectRef the clone
-// keeps only the ops executed before its failing stack access and then rejects.
+// Evaluate constants for particular clone
 static void specializeClone(SymbolicState &symbolicState, StackNumbering &numbering,
                             mlir::SymbolRefAttr rejectRef = {}) {
     P4HIR::ParserStateOp clone = symbolicState.cloneOp;
     mlir::OpBuilder builder(clone.getContext());
     mlir::Operation *failingAccess = nullptr;
+    llvm::SetVector<mlir::Operation *> deadCandidates;
     ValueMap valueMapAfter = numbering.interpretState(
         clone, symbolicState.entryValueMap, [&](mlir::Operation *op, const ValueMap &valueMap) {
-            if (rejectRef && !failingAccess && numbering.isOutOfBounds(op, valueMap))
+            if (rejectRef && !failingAccess && !isConditionalInState(op) &&
+                numbering.isOutOfBounds(op, valueMap))
                 failingAccess = op;
             if (op->getParentOfType<P4HIR::HeaderStackExtractNextOp>()) return;
             mlir::Value index;
@@ -467,6 +535,8 @@ static void specializeClone(SymbolicState &symbolicState, StackNumbering &number
             auto value = numbering.foldToConstInt(index, valueMap);
             if (failed(value) || value->isNegative()) return;
 
+            if (auto *indexDefinition = index.getDefiningOp())
+                deadCandidates.insert(indexDefinition);
             builder.setInsertionPoint(op);
             auto constOp = P4HIR::ConstOp::create(
                 builder, op->getLoc(),
@@ -477,7 +547,6 @@ static void specializeClone(SymbolicState &symbolicState, StackNumbering &number
                 mlir::cast<P4HIR::ArrayGetOp>(op).getIndexMutable().assign(constOp.getResult());
         });
 
-    llvm::SetVector<mlir::Operation *> deadCandidates;
     for (auto &snapshot : valueMapAfter.getSnapshots()) {
         mlir::Value value = snapshot.first;
         mlir::TypedAttr attribute = snapshot.second;
@@ -506,6 +575,53 @@ static void specializeClone(SymbolicState &symbolicState, StackNumbering &number
     P4HIR::ParserTransitionOp::create(builder, clone.getLoc(), rejectRef);
 }
 
+// Warn about loops reachable from @start that are still present after unrolling.
+static void warnRolledLoops(P4HIR::ParserOp parser, const SCCInfo &scc) {
+    auto sccMap = collectSCCs(parser);
+    llvm::DenseSet<P4HIR::ParserStateOp> reported;
+    for (auto *node : llvm::depth_first(parser)) {
+        auto head = mlir::cast<P4HIR::ParserStateOp>(node);
+        auto it = sccMap.find(head);
+        if (it == sccMap.end() || !reported.insert(head).second) continue;
+        reported.insert(it->second.begin(), it->second.end());
+        if (llvm::any_of(it->second, [&](P4HIR::ParserStateOp member) {
+                return scc.rejectedMembers.contains(member);
+            }))
+            continue;
+        head.emitWarning() << "parser loop at state '" << head.getName()
+                           << "' cannot be unrolled: the number of iterations is unknown";
+    }
+}
+
+// Generate P4 error type
+static P4HIR::ErrorType getProgramErrorType(P4HIR::ParserOp parser, llvm::StringRef member) {
+    P4HIR::ErrorType found;
+    auto check = [&](mlir::Type type) {
+        type.walk([&](P4HIR::ErrorType errorType) {
+            if (!found && errorType.indexOf(member)) found = errorType;
+        });
+    };
+    mlir::Operation *root = parser->getParentOfType<mlir::ModuleOp>();
+    if (!root) root = parser;
+    root->walk([&](mlir::Operation *op) {
+        if (found) return mlir::WalkResult::interrupt();
+        for (mlir::Type type : op->getResultTypes()) check(type);
+        for (auto &region : op->getRegions())
+            for (auto &block : region)
+                for (mlir::Type type : block.getArgumentTypes()) check(type);
+        op->getAttrDictionary().walk([&](mlir::Type type) { check(type); });
+        return mlir::WalkResult::advance();
+    });
+    if (found) return found;
+
+    auto *context = parser.getContext();
+    llvm::SmallVector<mlir::Attribute> coreErrors;
+    for (llvm::StringRef name : {"NoError", "PacketTooShort", "NoMatch", "StackOutOfBounds",
+                                 "HeaderTooShort", "ParserTimeout", "ParserInvalidArgument"})
+        coreErrors.push_back(mlir::StringAttr::get(context, name));
+    return P4HIR::ErrorType::get(context, mlir::ArrayAttr::get(context, coreErrors));
+}
+
 static mlir::SymbolRefAttr createOOBRejectState(P4HIR::ParserOp parser) {
     auto *context = parser.getContext();
     auto startState = parser.getStartState();
@@ -513,11 +629,36 @@ static mlir::SymbolRefAttr createOOBRejectState(P4HIR::ParserOp parser) {
     rewriter.setInsertionPoint(parser.getBody().front().getTerminator());
     auto state = IRUtils::createSubState(rewriter, startState, "outOfBound");
     rewriter.setInsertionPointToStart(state.getBlock());
-    auto errorType = P4HIR::ErrorType::get(
-        context, mlir::ArrayAttr::get(context, {mlir::StringAttr::get(context, "StackOutOfBounds")}));
-    P4HIR::ParserRejectOp::create(rewriter, parser.getLoc(),
+    auto errorType = getProgramErrorType(parser, "StackOutOfBounds");
+    P4HIR::ParserRejectOp::create(
+        rewriter, parser.getLoc(),
         P4HIR::ErrorCodeAttr::get(errorType, mlir::StringAttr::get(context, "StackOutOfBounds")));
     return state.getSymbolRef();
+}
+
+static llvm::DenseSet<P4HIR::ParserStateOp> reachableStates(P4HIR::ParserOp parser) {
+    llvm::DenseSet<P4HIR::ParserStateOp> reachable;
+    if (!parser.getStartState()) return reachable;
+    for (auto *node : llvm::depth_first(parser))
+        reachable.insert(mlir::cast<P4HIR::ParserStateOp>(node));
+    return reachable;
+}
+
+// Erase states that became unreachable after unrolling
+static void eraseUnreachableStates(P4HIR::ParserOp parser,
+                                   const llvm::DenseSet<P4HIR::ParserStateOp> &deadBefore) {
+    auto reachable = reachableStates(parser);
+    llvm::SmallVector<P4HIR::ParserStateOp> keepWork;
+    llvm::DenseSet<P4HIR::ParserStateOp> keep = reachable;
+    for (auto stateOp : parser.states())
+        if (deadBefore.contains(stateOp) || stateOp.getSymName() == "accept" ||
+            stateOp.getSymName() == "reject")
+            if (keep.insert(stateOp).second) keepWork.push_back(stateOp);
+    while (!keepWork.empty())
+        for (auto next : keepWork.pop_back_val().getNextStates())
+            if (keep.insert(next).second) keepWork.push_back(next);
+    for (auto stateOp : llvm::make_early_inc_range(parser.states()))
+        if (!keep.contains(stateOp)) stateOp.erase();
 }
 
 // Clone states that fail on a stack access, keeping the ops executed before the failing access.
@@ -542,6 +683,7 @@ static LogicalResult materializeUnrolled(P4HIR::ParserOp parser, SymbolicResult 
     if (rejectRef) createOutOfBoundClones(parser, symbolicResult, numbering, rejectRef);
     for (auto &symbolicState : symbolicResult.states) specializeClone(symbolicState, numbering);
     rewriteTransitions(parser, symbolicResult, rejectRef);
+    warnRolledLoops(parser, scc);
     return success();
 }
 
@@ -552,8 +694,16 @@ struct ParserUnroll : public impl::ParserUnrollBase<ParserUnroll> {
         getOperation()->walk([&](P4HIR::ParserOp parser) {
             LLVM_DEBUG(llvm::dbgs() << "\n=== Parser Unroll: " << parser.getName() << " ===\n");
 
+            llvm::DenseSet<P4HIR::ParserStateOp> deadBefore;
+            {
+                auto reachableBefore = reachableStates(parser);
+                for (auto stateOp : parser.states())
+                    if (!reachableBefore.contains(stateOp)) deadBefore.insert(stateOp);
+            }
+            // check whether we fail on ifs inside ifs
+            splitLoopIfs(parser);
+
             StackNumbering numbering;
-            numbering.canonicalizeParserVariables(parser);
             AccessMap stateAccesses;
             llvm::DenseSet<P4HIR::ParserStateOp> untrackable;
             llvm::DenseMap<P4HIR::ParserStateOp, unsigned> declarationPos;
@@ -569,25 +719,42 @@ struct ParserUnroll : public impl::ParserUnrollBase<ParserUnroll> {
                 }
             }
 
-            auto scc = buildSCCInfo(parser, stateAccesses, untrackable, declarationPos,
-                                    maxUnrollDepth, numbering);
-            LLVM_DEBUG({
-                unsigned memberCount = 0;
-                for (auto &loop : scc.loops) memberCount += loop.members.size();
-                llvm::dbgs() << "  SCC members: " << memberCount << " across "
-                             << scc.loops.size() << " loop(s)\n";
-            });
-
-            auto symbolicResult =
-                SymbolicExecution(
-                    parser, numbering,
-                    [&](P4HIR::ParserStateOp state) -> const llvm::DenseSet<StackId> & {
-                        return scc.getRelevantKeys(state);
-                    },
-                    symbolicExecutionLimit, scc.rejectedMembers)
-                    .run();
+            // Loops needing more than maxUnrollDepth iterations stay rolled; rerun without them.
+            llvm::DenseSet<P4HIR::ParserStateOp> tooDeep;
+            SCCInfo scc;
+            SymbolicResult symbolicResult;
+            while (true) {
+                scc = buildSCCInfo(parser, stateAccesses, untrackable, tooDeep, declarationPos,
+                                   numbering);
+                LLVM_DEBUG({
+                    unsigned memberCount = 0;
+                    for (auto &loop : scc.loops) memberCount += loop.members.size();
+                    llvm::dbgs() << "  SCC members: " << memberCount << " across "
+                                 << scc.loops.size() << " loop(s)\n";
+                });
+                symbolicResult =
+                    SymbolicExecution(
+                        parser, numbering,
+                        [&](P4HIR::ParserStateOp state) -> const llvm::DenseSet<StackId> & {
+                            return scc.getRelevantKeys(state);
+                        },
+                        [&](P4HIR::ParserStateOp state) -> P4HIR::ParserStateOp {
+                            auto *loop = scc.loopOf(state);
+                            return loop ? loop->head : P4HIR::ParserStateOp();
+                        },
+                        maxUnrollDepth, symbolicExecutionLimit, scc.rejectedMembers)
+                        .run();
+                auto loopHead = symbolicResult.tooDeepLoop;
+                if (!loopHead) break;
+                loopHead.emitWarning()
+                    << "parser loop at state '" << loopHead.getName() << "' needs more than "
+                    << static_cast<unsigned>(maxUnrollDepth)
+                    << " iterations to unroll; skipping. Raise max-unroll-depth to unroll it.";
+                tooDeep.insert(loopHead);
+            }
             if (failed(materializeUnrolled(parser, symbolicResult, scc, numbering)))
                 signalPassFailure();
+            eraseUnreachableStates(parser, deadBefore);
         });
     }
 };

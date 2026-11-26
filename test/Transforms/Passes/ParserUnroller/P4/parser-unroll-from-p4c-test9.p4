@@ -25,34 +25,13 @@
 // CHECK: p4hir.state @finite_loop_1 {
 // CHECK:   p4hir.header_stack_extract_next
 // CHECK:   } to @accept{{$}}
-// CHECK:   } to @finite_loop_7{{$}}
-// CHECK: p4hir.state @finite_loop_2 {
-// CHECK:   p4hir.header_stack_extract_next
-// CHECK:   } to @accept{{$}}
-// CHECK:   } to @finite_loop_3{{$}}
-// CHECK: p4hir.state @finite_loop_3 {
-// CHECK:   p4hir.header_stack_extract_next
-// CHECK:   } to @accept{{$}}
-// CHECK:   } to @finite_loop_8{{$}}
-// CHECK: p4hir.state @finite_loop_4 {
-// CHECK:   p4hir.header_stack_extract_next
-// CHECK:   } to @accept{{$}}
-// CHECK:   } to @finite_loop_5{{$}}
-// CHECK: p4hir.state @finite_loop_5 {
-// CHECK:   p4hir.header_stack_extract_next
-// CHECK:   } to @accept{{$}}
-// CHECK:   } to @finite_loop_9{{$}}
-// CHECK: p4hir.state @finite_loop_6 {
-// CHECK:   p4hir.header_stack_extract_next
-// CHECK:   } to @accept{{$}}
-// CHECK:   } to @finite_loop_10{{$}}
+// CHECK:   } to @finite_loop_2{{$}}
 // CHECK: p4hir.state @mixed_finite_loop {
 // CHECK:   p4hir.header_stack_extract_next
 // CHECK:   } to @start_loops_1{{$}}
 // CHECK:   } to @accept{{$}}
 // CHECK:   } to @reject{{$}}
 // CHECK: p4hir.state @mixed_infinite_loop {
-// CHECK:   } to @accept{{$}}
 // CHECK:   } to @start_loops_2{{$}}
 // CHECK: p4hir.state @start_loops_1 {
 // CHECK:   } to @mixed_finite_loop_1{{$}}
@@ -66,13 +45,12 @@
 // CHECK:   } to @accept{{$}}
 // CHECK:   } to @reject{{$}}
 // CHECK: p4hir.state @mixed_infinite_loop_1 {
-// CHECK:   } to @accept{{$}}
 // CHECK:   } to @start_loops_4{{$}}
 // CHECK: p4hir.state @start_loops_2 {
 // CHECK:   } to @mixed_finite_loop_2{{$}}
 // CHECK:   } to @mixed_infinite_loop_2{{$}}
 // CHECK:   } to @infinite_loop{{$}}
-// CHECK:   } to @finite_loop_2{{$}}
+// CHECK:   } to @finite_loop{{$}}
 // CHECK:   } to @reject{{$}}
 // CHECK: p4hir.state @mixed_finite_loop_2 {
 // CHECK:   p4hir.header_stack_extract_next
@@ -80,13 +58,12 @@
 // CHECK:   } to @accept{{$}}
 // CHECK:   } to @reject{{$}}
 // CHECK: p4hir.state @mixed_infinite_loop_2 {
-// CHECK:   } to @accept{{$}}
 // CHECK:   } to @start_loops_5{{$}}
 // CHECK: p4hir.state @start_loops_3 {
 // CHECK:   } to @start_outOfBound_0{{$}}
 // CHECK:   } to @mixed_infinite_loop_3{{$}}
 // CHECK:   } to @infinite_loop{{$}}
-// CHECK:   } to @finite_loop_7{{$}}
+// CHECK:   } to @finite_loop_2{{$}}
 // CHECK:   } to @reject{{$}}
 // CHECK: p4hir.state @mixed_finite_loop_3 {
 // CHECK:   p4hir.header_stack_extract_next
@@ -99,7 +76,7 @@
 // CHECK:   } to @mixed_finite_loop_3{{$}}
 // CHECK:   } to @mixed_infinite_loop_4{{$}}
 // CHECK:   } to @infinite_loop{{$}}
-// CHECK:   } to @finite_loop_3{{$}}
+// CHECK:   } to @finite_loop_1{{$}}
 // CHECK:   } to @reject{{$}}
 // CHECK: p4hir.state @mixed_finite_loop_4 {
 // CHECK:   p4hir.header_stack_extract_next
@@ -112,7 +89,7 @@
 // CHECK:   } to @mixed_finite_loop_4{{$}}
 // CHECK:   } to @mixed_infinite_loop_5{{$}}
 // CHECK:   } to @infinite_loop{{$}}
-// CHECK:   } to @finite_loop_4{{$}}
+// CHECK:   } to @finite_loop{{$}}
 // CHECK:   } to @reject{{$}}
 // CHECK: p4hir.state @mixed_finite_loop_5 {
 // CHECK:   p4hir.header_stack_extract_next
@@ -125,7 +102,7 @@
 // CHECK:   } to @start_outOfBound_0{{$}}
 // CHECK:   } to @mixed_infinite_loop_6{{$}}
 // CHECK:   } to @infinite_loop{{$}}
-// CHECK:   } to @finite_loop_8{{$}}
+// CHECK:   } to @finite_loop_2{{$}}
 // CHECK:   } to @reject{{$}}
 // CHECK: p4hir.state @mixed_finite_loop_6 {
 // CHECK:   p4hir.header_stack_extract_next
@@ -133,62 +110,46 @@
 // CHECK:   } to @accept{{$}}
 // CHECK:   } to @reject{{$}}
 // CHECK: p4hir.state @mixed_infinite_loop_6 {
-// CHECK:   } to @accept{{$}}
 // CHECK:   } to @start_loops_8{{$}}
 // CHECK: p4hir.state @start_loops_7 {
 // CHECK:   } to @mixed_finite_loop_5{{$}}
 // CHECK:   } to @mixed_infinite_loop_7{{$}}
 // CHECK:   } to @infinite_loop{{$}}
-// CHECK:   } to @finite_loop_5{{$}}
+// CHECK:   } to @finite_loop_1{{$}}
 // CHECK:   } to @reject{{$}}
 // CHECK: p4hir.state @mixed_infinite_loop_7 {
-// CHECK:   } to @accept{{$}}
 // CHECK:   } to @start_loops_9{{$}}
 // CHECK: p4hir.state @start_loops_8 {
 // CHECK:   } to @start_outOfBound_0{{$}}
 // CHECK:   } to @mixed_infinite_loop_8{{$}}
 // CHECK:   } to @infinite_loop{{$}}
-// CHECK:   } to @finite_loop_9{{$}}
+// CHECK:   } to @finite_loop_2{{$}}
 // CHECK:   } to @reject{{$}}
 // CHECK: p4hir.state @mixed_infinite_loop_8 {
-// CHECK:   } to @accept{{$}}
 // CHECK:   } to @start_loops_10{{$}}
 // CHECK: p4hir.state @start_loops_9 {
 // CHECK:   } to @mixed_finite_loop_6{{$}}
 // CHECK:   } to @mixed_infinite_loop_9{{$}}
 // CHECK:   } to @infinite_loop{{$}}
-// CHECK:   } to @finite_loop_6{{$}}
+// CHECK:   } to @finite_loop_1{{$}}
 // CHECK:   } to @reject{{$}}
 // CHECK: p4hir.state @mixed_infinite_loop_9 {
-// CHECK:   } to @accept{{$}}
 // CHECK:   } to @start_loops_1{{$}}
 // CHECK: p4hir.state @start_loops_10 {
 // CHECK:   } to @start_outOfBound_0{{$}}
 // CHECK:   } to @mixed_infinite_loop_10{{$}}
 // CHECK:   } to @infinite_loop{{$}}
-// CHECK:   } to @finite_loop_10{{$}}
+// CHECK:   } to @finite_loop_2{{$}}
 // CHECK:   } to @reject{{$}}
 // CHECK: p4hir.state @mixed_infinite_loop_10 {
-// CHECK:   } to @accept{{$}}
 // CHECK:   } to @start_loops_3{{$}}
 // CHECK: p4hir.state @infinite_loop {
 // CHECK:   p4hir.transition to @infinite_loop{{$}}
-// CHECK: p4hir.state @finite_loop_7 {
+// CHECK: p4hir.state @finite_loop_2 {
 // CHECK:   p4hir.assign {{.*}} : <!b2i>
 // CHECK-NOT: p4corelib.extract_header
 // CHECK:   p4hir.transition to @start_outOfBound_0{{$}}
-// CHECK: p4hir.state @finite_loop_8 {
-// CHECK:   p4hir.assign {{.*}} : <!b2i>
-// CHECK-NOT: p4corelib.extract_header
-// CHECK:   p4hir.transition to @start_outOfBound_0{{$}}
-// CHECK: p4hir.state @finite_loop_9 {
-// CHECK:   p4hir.assign {{.*}} : <!b2i>
-// CHECK-NOT: p4corelib.extract_header
-// CHECK:   p4hir.transition to @start_outOfBound_0{{$}}
-// CHECK: p4hir.state @finite_loop_10 {
-// CHECK:   p4hir.assign {{.*}} : <!b2i>
-// CHECK-NOT: p4corelib.extract_header
-// CHECK:   p4hir.transition to @start_outOfBound_0{{$}}
+// CHECK-NOT: @finite_loop_3
 // CHECK-NOT: @infinite_loop_1
 
 @__corelib

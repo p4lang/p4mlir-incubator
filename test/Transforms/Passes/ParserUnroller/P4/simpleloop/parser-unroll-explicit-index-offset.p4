@@ -9,13 +9,15 @@
 // CHECK-LABEL: p4hir.state @parse_loop {
 // CHECK:   %[[E2:.*]] = p4hir.const #int2_b32i
 // CHECK-NEXT:   p4hir.array_element_ref {{.*}}[%[[E2]]]
-// CHECK:   p4hir.binop(sub
+// CHECK:   p4hir.binop(add
+// CHECK-NOT:   p4hir.binop(sub
 // CHECK:   %[[G2:.*]] = p4hir.const #int2_b32i
 // CHECK-NEXT:   p4hir.array_get {{.*}}[%[[G2]]]
 // CHECK-LABEL: p4hir.state @parse_loop_1 {
 // CHECK:   %[[E3:.*]] = p4hir.const #int3_b32i
 // CHECK-NEXT:   p4hir.array_element_ref {{.*}}[%[[E3]]]
-// CHECK:   p4hir.binop(sub
+// CHECK:   p4hir.binop(add
+// CHECK-NOT:   p4hir.binop(sub
 // CHECK:   %[[G3:.*]] = p4hir.const #int3_b32i
 // CHECK-NEXT:   p4hir.array_get {{.*}}[%[[G3]]]
 // CHECK-NOT: @parse_loop_2

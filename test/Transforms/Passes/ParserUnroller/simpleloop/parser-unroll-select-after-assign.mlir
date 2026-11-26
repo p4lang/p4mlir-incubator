@@ -29,14 +29,13 @@
 // CHECK-NOT: @loop_2
 module @test_select_after_assign {
     p4hir.parser @SelectAfterAssign()() {
+        %counter = p4hir.variable ["counter"] : <!b32i>
         p4hir.state @start {
-            %counter = p4hir.variable ["counter"] : <!b32i>
             %zero = p4hir.const #int0_b32i
             p4hir.assign %zero, %counter : <!b32i>
             p4hir.transition to @loop
         }
         p4hir.state @loop {
-            %counter = p4hir.variable ["counter"] : <!b32i>
             %stack = p4hir.variable ["stack"] : <!hs4>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs4>
             %counterVal = p4hir.read %counter : <!b32i>

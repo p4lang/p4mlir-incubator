@@ -26,8 +26,8 @@
 module @test_counter_plus_index_exit {
     // CHECK: p4hir.parser @CounterIndexParser
     p4hir.parser @CounterIndexParser()() {
+        %counter = p4hir.variable ["counter"] : <!b32i>
         p4hir.state @start {
-            %counter = p4hir.variable ["counter"] : <!b32i>
             %zero = p4hir.const #int0_b32i
             p4hir.assign %zero, %counter : <!b32i>
             p4hir.transition to @parse_loop
@@ -43,7 +43,6 @@ module @test_counter_plus_index_exit {
         // CHECK:   } to @accept
         // CHECK-NOT: @parse_loop_3
         p4hir.state @parse_loop {
-            %counter = p4hir.variable ["counter"] : <!b32i>
             %counterVal = p4hir.read %counter : <!b32i>
 
             %stack = p4hir.variable ["stack"] : <!hs4>

@@ -102,7 +102,7 @@ def ParserUnroll : Pass<"p4hir-parser-unroll"> {
   let options = [
     Option<"maxUnrollDepth", "max-unroll-depth", "unsigned",
            /*default=*/"64",
-           "Maximum header stack size allowed for unrolling">,
+           "Maximum number of iterations a parser loop is unrolled to">,
     Option<"symbolicExecutionLimit", "symbolic-execution-limit", "unsigned",
            /*default=*/"100000",
            "Maximum BFS state instances before aborting symbolic execution">,

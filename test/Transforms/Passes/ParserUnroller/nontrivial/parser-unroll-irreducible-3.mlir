@@ -24,9 +24,11 @@
 // CHECK-LABEL: @test_irreducible
 module @test_irreducible {
     p4hir.parser @Irreducible(%cond: !b2)() {
+        %stack = p4hir.variable ["hs1"] : <!hs2>
         p4hir.state @start {
             p4hir.transition to @A
         }
+        // expected-warning@below {{parser loop at state 'A' cannot be unrolled: the number of iterations is unknown}}
         p4hir.state @A {
             p4hir.transition_select %cond : !b2 {
                 p4hir.select_case {
@@ -46,15 +48,15 @@ module @test_irreducible {
             }
         }
         p4hir.state @B {
-            %stack = p4hir.variable ["hs1"] : <!hs2>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs2>
             p4hir.transition to @C
         }
         p4hir.state @C {
-            %stack = p4hir.variable ["hs1"] : <!hs2>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs2>
             p4hir.transition to @D
         }
+        // expected-warning@below {{parser loop at state 'D_1' cannot be unrolled: the number of iterations is unknown}}
+        // expected-warning@below {{parser loop at state 'D_2' cannot be unrolled: the number of iterations is unknown}}
         p4hir.state @D {
             p4hir.transition_select %cond : !b2 {
                 p4hir.select_case {

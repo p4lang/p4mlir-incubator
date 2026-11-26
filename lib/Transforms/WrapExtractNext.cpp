@@ -34,13 +34,18 @@ static P4HIR::AssignOp findCopyOut(P4HIR::VariableOp variable) {
     return {};
 }
 
-static void wrapExtract(mlir::Value header) {
+// Extract either into a temporary copied out to data[nextIndex], or directly into
+// data[nextIndex] once copy-in/copy-out elimination removed the temporary.
+static void wrapExtract(mlir::Operation *extract, mlir::Value header) {
     auto variable = header.getDefiningOp<P4HIR::VariableOp>();
-    if (!variable) return;
-    auto assign = findCopyOut(variable);
-    if (!assign) return;
-
-    mlir::Value target = assign.getRef();
+    mlir::Operation *last = extract;
+    mlir::Value target = header;
+    if (variable) {
+        auto assign = findCopyOut(variable);
+        if (!assign) return;
+        last = assign;
+        target = assign.getRef();
+    }
     if (auto memberRef = target.getDefiningOp<P4HIR::StructFieldRefOp>())
         if (memberRef.getInput().getDefiningOp<P4HIR::ArrayElementRefOp>())
             target = memberRef.getInput();
@@ -53,10 +58,13 @@ static void wrapExtract(mlir::Value header) {
         getFieldStack(indexRead.getRef(), P4HIR::HeaderStackType::nextIndexFieldName) != stack)
         return;
 
-    mlir::Block *block = assign->getBlock();
-    mlir::Operation *first = assign;
-    for (mlir::Operation *anchor : {elementRef.getInput().getDefiningOp(),
-                                    indexRead.getRef().getDefiningOp(), variable.getOperation()}) {
+    mlir::Block *block = last->getBlock();
+    mlir::Operation *first = last;
+    llvm::SmallVector<mlir::Operation *, 4> anchors = {elementRef.getInput().getDefiningOp(),
+                                                       indexRead.getRef().getDefiningOp()};
+    if (variable) anchors.push_back(variable);
+    if (extract->getBlock() != block) return;
+    for (mlir::Operation *anchor : anchors) {
         if (anchor->getBlock() != block) return;
         if (anchor->isBeforeInBlock(first)) first = anchor;
     }
@@ -65,32 +73,33 @@ static void wrapExtract(mlir::Value header) {
         !stackDefinition->isBeforeInBlock(first))
         return;
 
-    auto end = std::next(assign->getIterator());
+    auto end = std::next(last->getIterator());
     for (auto &operation : llvm::make_range(first->getIterator(), end)) {
         for (auto *user : operation.getUsers()) {
             auto *ancestor = block->findAncestorOpInBlock(*user);
-            if (!ancestor || ancestor->isBeforeInBlock(first) || assign->isBeforeInBlock(ancestor))
+            if (!ancestor || ancestor->isBeforeInBlock(first) || last->isBeforeInBlock(ancestor))
                 return;
         }
     }
 
     mlir::OpBuilder builder(first);
-    auto wrapper = P4HIR::HeaderStackExtractNextOp::create(builder, assign.getLoc(), stack);
+    auto wrapper = P4HIR::HeaderStackExtractNextOp::create(builder, last->getLoc(), stack);
     mlir::Block *body = builder.createBlock(&wrapper.getBody());
     body->getOperations().splice(body->end(), block->getOperations(), first->getIterator(), end);
 }
 
 struct WrapExtractNext : public impl::WrapExtractNextBase<WrapExtractNext> {
     void runOnOperation() override {
-        llvm::SmallVector<mlir::Value> headers;
+        llvm::SmallVector<std::pair<mlir::Operation *, mlir::Value>> extracts;
         getOperation()->walk([&](mlir::Operation *operation) {
+            if (operation->getParentOfType<P4HIR::HeaderStackExtractNextOp>()) return;
             if (auto extract = mlir::dyn_cast<P4CoreLib::PacketExtractOp>(operation))
-                headers.push_back(extract.getHdr());
+                extracts.push_back({operation, extract.getHdr()});
             else if (auto extractVariable =
                          mlir::dyn_cast<P4CoreLib::PacketExtractVariableOp>(operation))
-                headers.push_back(extractVariable.getHdr());
+                extracts.push_back({operation, extractVariable.getHdr()});
         });
-        for (mlir::Value header : headers) wrapExtract(header);
+        for (auto [extract, header] : extracts) wrapExtract(extract, header);
     }
 };
 

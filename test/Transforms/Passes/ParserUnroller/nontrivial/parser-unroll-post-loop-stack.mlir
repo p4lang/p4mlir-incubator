@@ -39,11 +39,11 @@
 // CHECK-NOT: @post_3
 module @test_post_loop_stack {
     p4hir.parser @PostLoopStack(%cond: !b1)() {
+        %stack = p4hir.variable ["stack"] : <!hs4>
         p4hir.state @start {
             p4hir.transition to @parse_loop
         }
         p4hir.state @parse_loop {
-            %stack = p4hir.variable ["stack"] : <!hs4>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs4>
             p4hir.transition_select %cond : !b1 {
                 p4hir.select_case {
@@ -58,7 +58,6 @@ module @test_post_loop_stack {
             }
         }
         p4hir.state @post {
-            %stack = p4hir.variable ["stack"] : <!hs4>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs4>
             p4hir.transition to @accept
         }

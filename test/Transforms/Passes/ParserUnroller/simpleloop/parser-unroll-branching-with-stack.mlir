@@ -25,6 +25,7 @@
 module @test_branching_with_stack {
     // CHECK: p4hir.parser @BranchingWithStack
     p4hir.parser @BranchingWithStack(%cond: !b1)() {
+        %stack = p4hir.variable ["stack"] : <!hs2>
         // CHECK: p4hir.state @start
         p4hir.state @start {
             p4hir.transition to @stateA
@@ -35,7 +36,6 @@ module @test_branching_with_stack {
         // CHECK:   } to @stateB
         // CHECK:   } to @stateC
         p4hir.state @stateA {
-            %stack = p4hir.variable ["stack"] : <!hs2>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs2>
             p4hir.transition_select %cond : !b1 {
                 p4hir.select_case {

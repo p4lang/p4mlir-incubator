@@ -19,7 +19,7 @@
 // CHECK: p4hir.state @parse_srcRouting_1 {
 // CHECK:   %[[N1:.*]] = p4hir.const #int1_b32i
 // CHECK:   p4hir.array_element_ref {{.*}}[%[[N1]]]
-// CHECK:   } to @parse_ipv4_1
+// CHECK:   } to @parse_ipv4{{$}}
 // CHECK:   } to @cont_a_1
 // CHECK:   } to @cont_b_1
 // CHECK: p4hir.state @cont_a_1 {
@@ -29,7 +29,7 @@
 // CHECK: p4hir.state @parse_srcRouting_2 {
 // CHECK:   %[[N2:.*]] = p4hir.const #int2_b32i
 // CHECK:   p4hir.array_element_ref {{.*}}[%[[N2]]]
-// CHECK:   } to @parse_ipv4_2
+// CHECK:   } to @parse_ipv4{{$}}
 // CHECK:   } to @cont_a_2
 // CHECK:   } to @cont_b_2
 // CHECK: p4hir.state @cont_a_2 {
@@ -38,6 +38,7 @@
 // CHECK:   p4hir.transition to @start_outOfBound_0
 // CHECK-NOT: @parse_srcRouting_3
 // CHECK-NOT: @cont_a_3
+// CHECK-NOT: @parse_ipv4_1
 
 @__corelib
 extern packet_in {

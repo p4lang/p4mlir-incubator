@@ -24,6 +24,7 @@
 // CHECK-LABEL: @test_parent_assign
 module @test_parent_assign {
     p4hir.parser @ParentAssignParser(%m: !Meta)() {
+        %stack = p4hir.variable ["stack"] : <!hs4>
         p4hir.state @start {
             %meta = p4hir.variable ["meta"] : <!Meta>
             %counter_ref = p4hir.struct_field_ref %meta["counter"] : <!Meta>
@@ -41,7 +42,6 @@ module @test_parent_assign {
             %counter_ref = p4hir.struct_field_ref %meta["counter"] : <!Meta>
             %counterVal = p4hir.read %counter_ref : <!b32i>
 
-            %stack = p4hir.variable ["stack"] : <!hs4>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs4>
 
             p4hir.transition_select %counterVal : !b32i {
@@ -70,6 +70,7 @@ module @test_parent_assign {
 // CHECK-LABEL: @test_field_assign
 module @test_field_assign {
     p4hir.parser @FieldAssignParser(%c: !b32i)() {
+        %stack = p4hir.variable ["stack"] : <!hs4>
         p4hir.state @start {
             %meta = p4hir.variable ["meta"] : <!Meta>
             %init = p4hir.const #p4hir.aggregate<[#int1_b32i]> : !Meta
@@ -87,7 +88,6 @@ module @test_field_assign {
             %metaVal = p4hir.read %meta : <!Meta>
             %counterVal = p4hir.struct_extract %metaVal["counter"] : !Meta
 
-            %stack = p4hir.variable ["stack"] : <!hs4>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs4>
 
             p4hir.transition_select %counterVal : !b32i {
@@ -116,6 +116,7 @@ module @test_field_assign {
 // CHECK-LABEL: @test_assign_slice
 module @test_assign_slice {
     p4hir.parser @AssignSliceParser()() {
+        %stack = p4hir.variable ["stack"] : <!hs4>
         p4hir.state @start {
             %counter = p4hir.variable ["counter"] : <!b32i>
             %one = p4hir.const #int1_b32i
@@ -132,7 +133,6 @@ module @test_assign_slice {
             %counter = p4hir.variable ["counter"] : <!b32i>
             %counterVal = p4hir.read %counter : <!b32i>
 
-            %stack = p4hir.variable ["stack"] : <!hs4>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs4>
 
             p4hir.transition_select %counterVal : !b32i {

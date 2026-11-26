@@ -17,6 +17,7 @@
 module @test_name_collision {
     // CHECK: p4hir.parser @P
     p4hir.parser @P()() {
+        %stack = p4hir.variable ["stack"] : <!hs2>
         // CHECK: p4hir.state @start
         p4hir.state @start {
             p4hir.transition to @parse_loop
@@ -35,7 +36,6 @@ module @test_name_collision {
         // CHECK:   p4hir.parser_reject
         // CHECK-NOT: @parse_loop_3
         p4hir.state @parse_loop {
-            %stack = p4hir.variable ["stack"] : <!hs2>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs2>
             p4hir.transition to @parse_loop
         }

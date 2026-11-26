@@ -7,10 +7,10 @@
 // CHECK: p4hir.parser @p
 // CHECK: p4hir.state @start
 // CHECK: p4hir.state @parse_loop {
-// CHECK:   } to @accept
+// CHECK-NOT:   } to @accept
 // CHECK:   } to @parse_loop_1
 // CHECK: p4hir.state @parse_loop_1 {
-// CHECK:   } to @accept
+// CHECK-NOT:   } to @accept
 // CHECK:   } to @parse_loop_2
 // CHECK: p4hir.state @parse_loop_2 {
 // CHECK:   } to @accept

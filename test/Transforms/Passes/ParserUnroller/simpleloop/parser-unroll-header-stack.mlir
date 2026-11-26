@@ -15,6 +15,7 @@
 module @test_header_stack_loop {
     // CHECK: p4hir.parser @HSParser
     p4hir.parser @HSParser()() {
+        %stack = p4hir.variable ["stack"] : <!hs4>
         // CHECK: p4hir.state @start
         p4hir.state @start {
             p4hir.transition to @parse_loop
@@ -32,7 +33,6 @@ module @test_header_stack_loop {
         // CHECK:   p4hir.header_stack_extract_next
         // CHECK:   p4hir.transition to @start_outOfBound_0
         p4hir.state @parse_loop {
-            %stack = p4hir.variable ["stack"] : <!hs4>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs4>
             p4hir.transition to @parse_loop
         }
@@ -54,6 +54,7 @@ module @test_header_stack_loop {
 module @test_header_stack_depth8 {
     // CHECK: p4hir.parser @BigStackParser
     p4hir.parser @BigStackParser()() {
+        %stack = p4hir.variable ["stack"] : <!hs8>
         // CHECK: p4hir.state @start
         p4hir.state @start {
             p4hir.transition to @loop
@@ -77,7 +78,6 @@ module @test_header_stack_depth8 {
         // CHECK:   p4hir.header_stack_extract_next
         // CHECK:   p4hir.transition to @start_outOfBound_0
         p4hir.state @loop {
-            %stack = p4hir.variable ["stack"] : <!hs8>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs8>
             p4hir.transition to @loop
         }
@@ -97,6 +97,7 @@ module @test_header_stack_depth8 {
 module @test_hs_multistate {
     // CHECK: p4hir.parser @HSMultiState
     p4hir.parser @HSMultiState()() {
+        %stack = p4hir.variable ["stack"] : <!hs4>
         // CHECK: p4hir.state @start
         p4hir.state @start {
             p4hir.transition to @stateA
@@ -110,7 +111,6 @@ module @test_hs_multistate {
         // CHECK:   p4hir.header_stack_extract_next
         // CHECK:   p4hir.transition to @stateC
         p4hir.state @stateB {
-            %stack = p4hir.variable ["stack"] : <!hs4>
             p4hir.header_stack_extract_next %stack : !p4hir.ref<!hs4>
             p4hir.transition to @stateC
         }
@@ -153,6 +153,8 @@ module @test_hs_multistate {
 module @test_hs_min_depth {
     // CHECK: p4hir.parser @MinDepthParser
     p4hir.parser @MinDepthParser()() {
+        %s4 = p4hir.variable ["s4"] : <!hs4>
+        %s8 = p4hir.variable ["s8"] : <!hs8>
         // CHECK: p4hir.state @start
         p4hir.state @start {
             p4hir.transition to @loop
@@ -172,9 +174,7 @@ module @test_hs_min_depth {
         // CHECK:   p4hir.header_stack_extract_next
         // CHECK:   p4hir.transition to @start_outOfBound_0
         p4hir.state @loop {
-            %s4 = p4hir.variable ["s4"] : <!hs4>
             p4hir.header_stack_extract_next %s4 : !p4hir.ref<!hs4>
-            %s8 = p4hir.variable ["s8"] : <!hs8>
             p4hir.header_stack_extract_next %s8 : !p4hir.ref<!hs8>
             p4hir.transition to @loop
         }
@@ -197,6 +197,8 @@ module @test_hs_min_depth {
 module @test_hs_fixed_index_ignored {
     // CHECK: p4hir.parser @FixedIndexParser
     p4hir.parser @FixedIndexParser()() {
+        %big = p4hir.variable ["big"] : <!hs4>
+        %small = p4hir.variable ["small"] : <!hs2>
         // CHECK: p4hir.state @start
         p4hir.state @start {
             p4hir.transition to @loop
@@ -212,9 +214,7 @@ module @test_hs_fixed_index_ignored {
         // CHECK:   p4hir.header_stack_extract_next
         // CHECK:   p4hir.transition to @start_outOfBound_0
         p4hir.state @loop {
-            %big = p4hir.variable ["big"] : <!hs4>
             p4hir.header_stack_extract_next %big : !p4hir.ref<!hs4>
-            %small = p4hir.variable ["small"] : <!hs2>
             p4hir.transition to @loop
         }
         p4hir.state @accept {
