@@ -315,7 +315,7 @@ struct ControlOpInlineHelper : public InstantiateOpInlineHelper<P4HIR::ControlOp
     mlir::LogicalResult doInlining() {
         auto renameCb = [&](mlir::Operation *op, llvm::StringRef name,
                             llvm::StringRef value) -> std::string {
-            if (mlir::isa<P4HIR::TableActionOp>(op)) return value.str();
+            if (mlir::isa<P4HIR::TableActionOp, P4HIR::TablePropertyOp>(op)) return value.str();
             return (instOp.getSymName() + "." + value).str();
         };
 
