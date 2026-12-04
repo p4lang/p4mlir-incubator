@@ -6,6 +6,7 @@
 // order to propagate pragma further on
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include "llvm/Support/MathExtras.h"
 #include "mlir/Conversion/LLVMCommon/ConversionTarget.h"
 #include "mlir/Conversion/LLVMCommon/Pattern.h"
 #include "mlir/Conversion/LLVMCommon/TypeConverter.h"
@@ -14,8 +15,10 @@
 #include "mlir/Support/LLVM.h"
 #include "mlir/Transforms/DialectConversion.h"
 #include "p4mlir/Conversion/P4HIRToLLVM/P4HIRToLLVM.h"
+#include "p4mlir/Dialect/P4HIR/Matchers.h"
 #include "p4mlir/Dialect/P4HIR/P4HIR_Dialect.h"  // IWYU pragma: keep (required for Passes.cpp.inc)
 #include "p4mlir/Dialect/P4HIR/P4HIR_Ops.h"
+#include "p4mlir/Dialect/P4HIR/P4HIR_TypeInterfaces.h"
 #include "p4mlir/Dialect/P4HIR/P4HIR_Types.h"
 
 #define DEBUG_TYPE "p4hir-to-llvm"
@@ -30,31 +33,6 @@ namespace P4::P4MLIR {
 using namespace P4::P4MLIR;
 
 namespace {
-
-struct ConstOpConversion : public ConvertOpToLLVMPattern<P4HIR::ConstOp> {
-    using ConvertOpToLLVMPattern::ConvertOpToLLVMPattern;
-
-    LogicalResult matchAndRewrite(P4HIR::ConstOp op, OpAdaptor adaptor,
-                                  ConversionPatternRewriter &rewriter) const override {
-        // Materialize the empty struct representing bit<0> with llvm.mlir.zero.
-        if (P4HIR::isZeroWidth(op.getType())) {
-            rewriter.replaceOpWithNewOp<LLVM::ZeroOp>(
-                op, getTypeConverter()->convertType(op.getType()));
-            return success();
-        }
-
-        auto value = adaptor.getValue();
-        // Passing the interface handle by its base type drops a cached concept pointer, which
-        // is exactly what `convertTypeAttribute` takes.
-        // NOLINTNEXTLINE(cppcoreguidelines-slicing)
-        auto newAttr = getTypeConverter()->convertTypeAttribute(value.getType(), value);
-        if (!newAttr) {
-            return rewriter.notifyMatchFailure(op, "unsupported constant type");
-        }
-        rewriter.replaceOpWithNewOp<LLVM::ConstantOp>(op, cast<TypedAttr>(*newAttr));
-        return success();
-    }
-};
 
 template <typename Op>
 LogicalResult lowerToOp(Operation *op, ValueRange operands, ConversionPatternRewriter &rewriter) {
@@ -264,13 +242,15 @@ struct CondBrOpConversion : public ConvertOpToLLVMPattern<P4HIR::CondBrOp> {
     }
 };
 
-Value createZExtOrTrunc(Value value, IntegerType resultType, Location loc,
-                        ConversionPatternRewriter &rewriter) {
+Value createIntCast(Value value, IntegerType resultType, Location loc, OpBuilder &builder,
+                    bool isSigned) {
     auto valueType = cast<IntegerType>(value.getType());
-    if (valueType.getWidth() < resultType.getWidth())
-        return LLVM::ZExtOp::create(rewriter, loc, resultType, value);
+    if (valueType.getWidth() < resultType.getWidth()) {
+        if (isSigned) return LLVM::SExtOp::create(builder, loc, resultType, value);
+        return LLVM::ZExtOp::create(builder, loc, resultType, value);
+    }
     if (valueType.getWidth() > resultType.getWidth())
-        return LLVM::TruncOp::create(rewriter, loc, resultType, value);
+        return LLVM::TruncOp::create(builder, loc, resultType, value);
     return value;
 }
 
@@ -292,8 +272,8 @@ struct ConcatOpConversion : public ConvertOpToLLVMPattern<P4HIR::ConcatOp> {
         // Concatenation operates on the bit patterns of its operands, regardless of
         // their signedness. Zero-extend both operands so that sign extension cannot
         // introduce bits into the other half of the result.
-        Value high = createZExtOrTrunc(adaptor.getLhs(), resultType, loc, rewriter);
-        Value low = createZExtOrTrunc(adaptor.getRhs(), resultType, loc, rewriter);
+        Value high = createIntCast(adaptor.getLhs(), resultType, loc, rewriter, /*isSigned=*/false);
+        Value low = createIntCast(adaptor.getRhs(), resultType, loc, rewriter, /*isSigned=*/false);
         // The shift amount is the width of the low half, which is always smaller
         // than the result width.
         Value shift = LLVM::ConstantOp::create(rewriter, loc, resultType, lowWidth);
@@ -320,7 +300,7 @@ struct SliceOpConversion : public ConvertOpToLLVMPattern<P4HIR::SliceOp> {
             Value shift = LLVM::ConstantOp::create(rewriter, loc, inputType, lowBit);
             value = LLVM::LShrOp::create(rewriter, loc, value, shift);
         }
-        rewriter.replaceOp(op, createZExtOrTrunc(value, resultType, loc, rewriter));
+        rewriter.replaceOp(op, createIntCast(value, resultType, loc, rewriter, /*isSigned=*/false));
         return success();
     }
 };
@@ -353,12 +333,202 @@ struct CastOpConversion : public ConvertOpToLLVMPattern<P4HIR::CastOp> {
     }
 };
 
-// Returns the LLVM constant for the default value of `type`, or null if it has none.
-TypedAttr getDefaultValueAttr(Type type, const TypeConverter &converter) {
+// Builds a value of the struct or array `type` from its elements, in order.
+Value createAggregate(OpBuilder &builder, Location loc, Type type, ValueRange elements) {
+    Value aggregate = LLVM::PoisonOp::create(builder, loc, type);
+    for (auto [index, element] : llvm::enumerate(elements))
+        aggregate = LLVM::InsertValueOp::create(builder, loc, aggregate, element,
+                                                static_cast<int64_t>(index));
+    return aggregate;
+}
+
+// Lowers `p4hir.struct` and `p4hir.array`, which list all the elements in order.
+template <typename Op>
+struct AggregateOpConversion : public ConvertOpToLLVMPattern<Op> {
+    using ConvertOpToLLVMPattern<Op>::ConvertOpToLLVMPattern;
+    using OpAdaptor = typename ConvertOpToLLVMPattern<Op>::OpAdaptor;
+
+    LogicalResult matchAndRewrite(Op op, OpAdaptor adaptor,
+                                  ConversionPatternRewriter &rewriter) const override {
+        auto type = this->getTypeConverter()->convertType(op.getType());
+        if (!type) return rewriter.notifyMatchFailure(op, "unsupported aggregate type");
+
+        rewriter.replaceOp(op, createAggregate(rewriter, op.getLoc(), type, adaptor.getInput()));
+        return success();
+    }
+};
+
+// Materializes a constant of the LLVM `type` from its converted attribute. `llvm.mlir.constant`
+// cannot represent every nested aggregate, so aggregates are built from their elements.
+Value materializeConstant(OpBuilder &builder, Location loc, Type type, Attribute attr) {
+    if (isa<LLVM::ZeroAttr>(attr)) return LLVM::ZeroOp::create(builder, loc, type);
+    auto elements = dyn_cast<ArrayAttr>(attr);
+    if (!elements) return LLVM::ConstantOp::create(builder, loc, cast<TypedAttr>(attr));
+
+    auto structType = dyn_cast<LLVM::LLVMStructType>(type);
+    SmallVector<Value> values;
+    for (auto [index, element] : llvm::enumerate(elements)) {
+        Type elementType = structType ? structType.getBody()[index]
+                                      : cast<LLVM::LLVMArrayType>(type).getElementType();
+        values.push_back(materializeConstant(builder, loc, elementType, element));
+    }
+    return createAggregate(builder, loc, type, values);
+}
+
+struct ConstOpConversion : public ConvertOpToLLVMPattern<P4HIR::ConstOp> {
+    using ConvertOpToLLVMPattern::ConvertOpToLLVMPattern;
+
+    LogicalResult matchAndRewrite(P4HIR::ConstOp op, OpAdaptor adaptor,
+                                  ConversionPatternRewriter &rewriter) const override {
+        auto type = getTypeConverter()->convertType(op.getType());
+        if (!type) return rewriter.notifyMatchFailure(op, "unsupported constant type");
+        auto attr = getTypeConverter()->convertTypeAttribute(op.getType(), adaptor.getValue());
+        if (!attr || !*attr)
+            return rewriter.notifyMatchFailure(op, "unsupported constant type");
+        rewriter.replaceOp(op, materializeConstant(rewriter, op.getLoc(), type, *attr));
+        return success();
+    }
+};
+
+struct StructExtractOpConversion : public ConvertOpToLLVMPattern<P4HIR::StructExtractOp> {
+    using ConvertOpToLLVMPattern::ConvertOpToLLVMPattern;
+
+    LogicalResult matchAndRewrite(P4HIR::StructExtractOp op, OpAdaptor adaptor,
+                                  ConversionPatternRewriter &rewriter) const override {
+        if (!isa<LLVM::LLVMStructType>(adaptor.getInput().getType()))
+            return rewriter.notifyMatchFailure(op, "unsupported struct type");
+
+        rewriter.replaceOpWithNewOp<LLVM::ExtractValueOp>(op, adaptor.getInput(),
+                                                          op.getFieldIndex());
+        return success();
+    }
+};
+
+bool isSupportedEqualityType(Type type) {
+    if (auto arrayType = dyn_cast<P4HIR::ArrayType>(type)) {
+        // IndexableTypeInterface uses a 32-bit field count.
+        return llvm::isUInt<32>(arrayType.getSize()) &&
+               isSupportedEqualityType(arrayType.getElementType());
+    }
+    if (auto structType = dyn_cast<P4HIR::StructType>(type))
+        return llvm::all_of(structType.getElements(),
+                            [](const auto &field) { return isSupportedEqualityType(field.type); });
+    return isa<P4HIR::BitsType, P4HIR::BoolType>(type);
+}
+
+// Returns whether the lowered values `lhs` and `rhs` of the P4 type `type` are equal. Structs are
+// equal if all their fields are, arrays if all their elements are.
+Value createEqual(OpBuilder &builder, Location loc, Type type, Value lhs, Value rhs) {
+    if (P4HIR::isZeroWidth(type))
+        return LLVM::ConstantOp::create(builder, loc, builder.getI1Type(), 1);
+
+    if (isa<P4HIR::BitsType, P4HIR::BoolType>(type))
+        return LLVM::ICmpOp::create(builder, loc, LLVM::ICmpPredicate::eq, lhs, rhs);
+
+    Value equal;
+    for (auto field : cast<P4HIR::IndexableTypeInterface>(type).getFields()) {
+        auto position = static_cast<int64_t>(field.getIndex());
+        Value lhsElement = LLVM::ExtractValueOp::create(builder, loc, lhs, position);
+        Value rhsElement = LLVM::ExtractValueOp::create(builder, loc, rhs, position);
+        Value elementEqual = createEqual(builder, loc, field.getType(), lhsElement, rhsElement);
+        equal = equal ? LLVM::AndOp::create(builder, loc, equal, elementEqual) : elementEqual;
+    }
+    // Values of empty structs and arrays are all equal.
+    if (!equal) equal = LLVM::ConstantOp::create(builder, loc, builder.getI1Type(), 1);
+    return equal;
+}
+
+// Only equality is defined on structs and arrays.
+struct AggregateCmpOpConversion : public ConvertOpToLLVMPattern<P4HIR::CmpOp> {
+    using ConvertOpToLLVMPattern::ConvertOpToLLVMPattern;
+
+    LogicalResult matchAndRewrite(P4HIR::CmpOp op, OpAdaptor adaptor,
+                                  ConversionPatternRewriter &rewriter) const override {
+        auto type = op.getLhs().getType();
+        if (!isa<P4HIR::StructType, P4HIR::ArrayType>(type))
+            return rewriter.notifyMatchFailure(op, "not a struct or array comparison");
+        if (!isSupportedEqualityType(type) || !getTypeConverter()->convertType(type))
+            return rewriter.notifyMatchFailure(op, "unsupported cmp operand type");
+
+        auto kind = op.getKind();
+        if (kind != P4HIR::CmpOpKind::Eq && kind != P4HIR::CmpOpKind::Ne)
+            return rewriter.notifyMatchFailure(op, "only equality is defined on aggregates");
+
+        auto loc = op.getLoc();
+        auto equal = createEqual(rewriter, loc, type, adaptor.getLhs(), adaptor.getRhs());
+        if (kind == P4HIR::CmpOpKind::Ne) {
+            Value one = LLVM::ConstantOp::create(rewriter, loc, rewriter.getI1Type(), 1);
+            equal = LLVM::XOrOp::create(rewriter, loc, equal, one);
+        }
+        rewriter.replaceOp(op, equal);
+        return success();
+    }
+};
+
+// Returns the value of `index` if it is a constant within the bounds of an array of `size`
+// elements.
+std::optional<uint64_t> getConstantIndexInBounds(Value index, uint64_t size) {
+    llvm::APSInt value;
+    if (!matchPattern(index, ::m_ConstantInt(&value))) return std::nullopt;
+    if (value.isNegative() || value.uge(size)) return std::nullopt;
+    return value.getZExtValue();
+}
+
+bool isSignedIndex(Value index) {
+    auto bitsType = dyn_cast<P4HIR::BitsType>(index.getType());
+    return bitsType && bitsType.isSigned();
+}
+
+// Returns the converted value of `index` as an LLVM integer. A bit<0> index converts to the empty
+// struct, but always denotes 0.
+Value getIntegerIndex(OpBuilder &builder, Location loc, Value index, Value convertedIndex,
+                      IntegerType indexType) {
+    if (P4HIR::isZeroWidth(index.getType()))
+        return LLVM::ConstantOp::create(builder, loc, indexType, 0);
+    return convertedIndex;
+}
+
+LLVM::GEPArg getConstantGEPIndex(OpBuilder &builder, Location loc, Type indexType, uint64_t index) {
+    // GEP immediates use a signed field. Larger indices use SSA operands.
+    if (llvm::isUInt<LLVM::kGEPConstantBitWidth - 1>(index)) return static_cast<int32_t>(index);
+    return LLVM::ConstantOp::create(builder, loc, indexType, index).getResult();
+}
+
+struct ArrayGetOpConversion : public ConvertOpToLLVMPattern<P4HIR::ArrayGetOp> {
+    using ConvertOpToLLVMPattern::ConvertOpToLLVMPattern;
+
+    LogicalResult matchAndRewrite(P4HIR::ArrayGetOp op, OpAdaptor adaptor,
+                                  ConversionPatternRewriter &rewriter) const override {
+        auto arrayType = dyn_cast<LLVM::LLVMArrayType>(adaptor.getInput().getType());
+        if (!arrayType) return rewriter.notifyMatchFailure(op, "unsupported array type");
+
+        // Dynamic value indexing is unsupported.
+        llvm::APSInt value;
+        if (!matchPattern(op.getIndex(), ::m_ConstantInt(&value)))
+            return rewriter.notifyMatchFailure(op, "expected a constant index");
+
+        if (value.isNegative() || value.uge(arrayType.getNumElements())) {
+            // P4 leaves OOB reads unspecified. Choose zero, also for empty arrays.
+            rewriter.replaceOpWithNewOp<LLVM::ZeroOp>(op, arrayType.getElementType());
+            return success();
+        }
+        // LLVM's extractvalue positions are unsigned 32-bit integers.
+        auto index = value.getZExtValue();
+        if (!llvm::isUInt<32>(index))
+            return rewriter.notifyMatchFailure(op,
+                                               "index exceeds LLVM extractvalue position range");
+
+        rewriter.replaceOpWithNewOp<LLVM::ExtractValueOp>(op, adaptor.getInput(),
+                                                          static_cast<int64_t>(index));
+        return success();
+    }
+};
+
+// Returns the converted default value, or null if it cannot be lowered.
+Attribute getDefaultValueAttr(Type type, const TypeConverter &converter) {
     if (auto defaultValueType = dyn_cast<P4HIR::HasDefaultValue>(type))
         if (auto defaultValue = defaultValueType.getDefaultValue())
-            return dyn_cast_if_present<TypedAttr>(
-                converter.convertTypeAttribute(type, defaultValue).value_or(Attribute()));
+            return converter.convertTypeAttribute(type, defaultValue).value_or(Attribute());
     return {};
 }
 
@@ -380,7 +550,7 @@ struct VariableOpConversion : public ConvertOpToLLVMPattern<P4HIR::VariableOp> {
         // A variable with `init` is initialized by its first use. One with a marked lifetime
         // takes its default value where its lifetime starts. The empty struct representing
         // bit<0> holds the only bit<0> value without being stored.
-        TypedAttr defaultValue;
+        Attribute defaultValue;
         if (initializeVariables && !op.getInit() && !P4HIR::isZeroWidth(op.getObjectType()) &&
             llvm::none_of(op->getUsers(), llvm::IsaPred<P4HIR::LifetimeStartOp>)) {
             defaultValue = getDefaultValueAttr(op.getObjectType(), *getTypeConverter());
@@ -390,9 +560,10 @@ struct VariableOpConversion : public ConvertOpToLLVMPattern<P4HIR::VariableOp> {
         auto loc = op.getLoc();
         auto one = LLVM::ConstantOp::create(rewriter, loc, getIndexType(), 1);
         auto alloca = LLVM::AllocaOp::create(rewriter, loc, getPtrType(), objectType, one);
-        if (defaultValue)
-            LLVM::StoreOp::create(rewriter, loc,
-                                  LLVM::ConstantOp::create(rewriter, loc, defaultValue), alloca);
+        if (defaultValue) {
+            auto value = materializeConstant(rewriter, loc, objectType, defaultValue);
+            LLVM::StoreOp::create(rewriter, loc, value, alloca);
+        }
         rewriter.replaceOp(op, alloca);
         return success();
     }
@@ -423,7 +594,7 @@ struct LifetimeStartOpConversion : public ConvertOpToLLVMPattern<P4HIR::Lifetime
         // bit<0> holds the only bit<0> value without being stored.
         auto variable = op.getRef().getDefiningOp<P4HIR::VariableOp>();
         auto objectType = cast<P4HIR::ReferenceType>(op.getRef().getType()).getObjectType();
-        TypedAttr defaultValue;
+        Attribute defaultValue;
         if (initializeVariables && (!variable || !variable.getInit()) &&
             !P4HIR::isZeroWidth(objectType)) {
             defaultValue = getDefaultValueAttr(objectType, *getTypeConverter());
@@ -432,9 +603,10 @@ struct LifetimeStartOpConversion : public ConvertOpToLLVMPattern<P4HIR::Lifetime
 
         auto loc = op.getLoc();
         LLVM::LifetimeStartOp::create(rewriter, loc, *alloca);
-        if (defaultValue)
-            LLVM::StoreOp::create(rewriter, loc,
-                                  LLVM::ConstantOp::create(rewriter, loc, defaultValue), *alloca);
+        if (defaultValue) {
+            auto value = materializeConstant(rewriter, loc, alloca->getElemType(), defaultValue);
+            LLVM::StoreOp::create(rewriter, loc, value, *alloca);
+        }
         rewriter.eraseOp(op);
         return success();
     }
@@ -455,6 +627,150 @@ struct LifetimeEndOpConversion : public ConvertOpToLLVMPattern<P4HIR::LifetimeEn
     }
 };
 
+// Accesses through packed struct fields use byte alignment, including array elements.
+unsigned getAccessAlignment(Value ref) {
+    while (auto elementRef = ref.getDefiningOp<P4HIR::ArrayElementRefOp>())
+        ref = elementRef.getInput();
+    return ref.getDefiningOp<P4HIR::StructFieldRefOp>() ? 1 : 0;
+}
+
+// Guarded accesses split blocks, which is only possible in a flattened function CFG.
+bool isDirectlyInFunctionBody(Operation *op) {
+    return isa<P4HIR::FuncOp>(op->getBlock()->getParentOp());
+}
+
+// Returns a use of `ref` that a bounds check cannot guard, or null if there is none.
+Operation *findUnguardableUse(Value ref) {
+    for (Operation *user : ref.getUsers()) {
+        // Ignore temporary conversion casts; the original users determine whether
+        // accesses can be guarded.
+        if (isa<UnrealizedConversionCastOp>(user)) continue;
+        if (isa<P4HIR::ReadOp, P4HIR::AssignOp>(user)) {
+            if (!isDirectlyInFunctionBody(user)) return user;
+        } else if (isa<P4HIR::StructFieldRefOp, P4HIR::ArrayElementRefOp>(user)) {
+            if (Operation *use = findUnguardableUse(user->getResult(0))) return use;
+        } else {
+            return user;
+        }
+    }
+    return nullptr;
+}
+
+using ArrayBoundsCheck = std::pair<Value, uint64_t>;  // Index and array size.
+
+FailureOr<SmallVector<ArrayBoundsCheck>> collectArrayBoundsChecks(Value ref, Operation *op,
+                                                                  RewriterBase &rewriter) {
+    SmallVector<ArrayBoundsCheck> checks;
+
+    while (Operation *def = ref.getDefiningOp()) {
+        if (auto field = dyn_cast<P4HIR::StructFieldRefOp>(def)) {
+            ref = field.getInput();
+            continue;
+        }
+        auto element = dyn_cast<P4HIR::ArrayElementRefOp>(def);
+        if (!element) break;
+
+        ref = element.getInput();
+        auto index = element.getIndex();
+        auto array =
+            cast<P4HIR::ArrayType>(cast<P4HIR::ReferenceType>(ref.getType()).getObjectType());
+        if (getConstantIndexInBounds(index, array.getSize())) continue;
+
+        if (!isa<P4HIR::BitsType>(index.getType())) {
+            return rewriter.notifyMatchFailure(op, [&](Diagnostic &diag) {
+                diag << "array index that may be out of bounds has type " << index.getType()
+                     << ", which has no LLVM integer type";
+            });
+        }
+        if (!isDirectlyInFunctionBody(element)) {
+            return rewriter.notifyMatchFailure(
+                op,
+                "array element reference that may be out of bounds is not directly in a "
+                "p4hir.func body");
+        }
+        if (Operation *use = findUnguardableUse(element.getResult())) {
+            return rewriter.notifyMatchFailure(op, [&](Diagnostic &diag) {
+                diag << "array element reference that may be out of bounds has a use that "
+                        "cannot be guarded: '"
+                     << use->getName() << "'";
+                if (isa<P4HIR::ReadOp, P4HIR::AssignOp>(use))
+                    diag << " not directly in a p4hir.func body";
+            });
+        }
+
+        checks.push_back({index, array.getSize()});
+    }
+    return checks;
+}
+
+// Returns the condition under which all array projections in the reference chain of `ref` are in
+// bounds, or null if none of them may be out of bounds:
+//   %inBounds_k = llvm.icmp "ult" %index_k, %size_k
+//   %condition = llvm.and %inBounds_1, ..., %inBounds_n
+FailureOr<Value> createAccessCondition(Operation *op, Value ref,
+                                       ConversionPatternRewriter &rewriter, IntegerType indexType) {
+    auto checks = collectArrayBoundsChecks(ref, op, rewriter);
+    if (failed(checks)) return failure();
+
+    auto loc = op->getLoc();
+    Value condition;
+    for (auto [sourceIndex, size] : *checks) {
+        Value index = getIntegerIndex(rewriter, loc, sourceIndex,
+                                      rewriter.getRemappedValue(sourceIndex), indexType);
+        if (cast<IntegerType>(index.getType()).getWidth() < indexType.getWidth())
+            index = createIntCast(index, indexType, loc, rewriter, isSignedIndex(sourceIndex));
+        Value sizeValue = LLVM::ConstantOp::create(rewriter, loc, index.getType(), size);
+        Value inBounds =
+            LLVM::ICmpOp::create(rewriter, loc, LLVM::ICmpPredicate::ult, index, sizeValue);
+        condition = condition ? LLVM::AndOp::create(rewriter, loc, condition, inBounds).getResult()
+                              : inBounds;
+    }
+    return condition;
+}
+
+// Lowers a read or a write through a reference.
+// `emitAccess` creates the load or the store and returns the loaded value, or null for a store.
+// A null `condition` means that the access needs no guard. Otherwise the access only executes
+// if `condition` holds, and a read that does not execute yields zero.
+//
+// Guarded read:
+//     %zero = llvm.mlir.zero : resultType
+//     llvm.cond_br %condition, ^load, ^cont(%zero)
+//   ^load:
+//     %loaded = llvm.load %ptr
+//     llvm.br ^cont(%loaded)
+//   ^cont(%result):  // %result replaces the read
+//
+// Guarded write:
+//     llvm.cond_br %condition, ^store, ^cont
+//   ^store:
+//     llvm.store %value, %ptr
+//     llvm.br ^cont
+//   ^cont:
+Value createGuardedAccess(ConversionPatternRewriter &rewriter, Operation *op, Value condition,
+                          function_ref<Value()> emitAccess) {
+    if (!condition) return emitAccess();
+
+    auto loc = op->getLoc();
+    Block *head = op->getBlock();
+    Block *continuation = rewriter.splitBlock(head, op->getIterator());
+    Block *access = rewriter.createBlock(continuation);
+    Value loaded = emitAccess();
+    SmallVector<Value, 1> accessValues, skipValues;
+    Value result;
+    if (loaded) {
+        accessValues.push_back(loaded);
+        result = continuation->addArgument(loaded.getType(), loc);
+    }
+    LLVM::BrOp::create(rewriter, loc, accessValues, continuation);
+
+    rewriter.setInsertionPointToEnd(head);
+    if (loaded) skipValues.push_back(LLVM::ZeroOp::create(rewriter, loc, loaded.getType()));
+    LLVM::CondBrOp::create(rewriter, loc, condition, access, ValueRange{}, continuation,
+                           skipValues);
+    return result;
+}
+
 struct ReadOpConversion : public ConvertOpToLLVMPattern<P4HIR::ReadOp> {
     using ConvertOpToLLVMPattern::ConvertOpToLLVMPattern;
 
@@ -463,7 +779,15 @@ struct ReadOpConversion : public ConvertOpToLLVMPattern<P4HIR::ReadOp> {
         auto resultType = getTypeConverter()->convertType(op.getType());
         if (!resultType) return rewriter.notifyMatchFailure(op, "unsupported result type");
 
-        rewriter.replaceOpWithNewOp<LLVM::LoadOp>(op, resultType, adaptor.getRef());
+        auto condition =
+            createAccessCondition(op, op.getRef(), rewriter, cast<IntegerType>(getIndexType()));
+        if (failed(condition)) return failure();
+
+        Value result = createGuardedAccess(rewriter, op, *condition, [&]() -> Value {
+            return LLVM::LoadOp::create(rewriter, op.getLoc(), resultType, adaptor.getRef(),
+                                        getAccessAlignment(op.getRef()));
+        });
+        rewriter.replaceOp(op, result);
         return success();
     }
 };
@@ -473,7 +797,72 @@ struct AssignOpConversion : public ConvertOpToLLVMPattern<P4HIR::AssignOp> {
 
     LogicalResult matchAndRewrite(P4HIR::AssignOp op, OpAdaptor adaptor,
                                   ConversionPatternRewriter &rewriter) const override {
-        rewriter.replaceOpWithNewOp<LLVM::StoreOp>(op, adaptor.getValue(), adaptor.getRef());
+        auto condition =
+            createAccessCondition(op, op.getRef(), rewriter, cast<IntegerType>(getIndexType()));
+        if (failed(condition)) return failure();
+
+        createGuardedAccess(rewriter, op, *condition, [&]() -> Value {
+            LLVM::StoreOp::create(rewriter, op.getLoc(), adaptor.getValue(), adaptor.getRef(),
+                                  getAccessAlignment(op.getRef()));
+            return {};
+        });
+        rewriter.eraseOp(op);
+        return success();
+    }
+};
+
+struct StructFieldRefOpConversion : public ConvertOpToLLVMPattern<P4HIR::StructFieldRefOp> {
+    using ConvertOpToLLVMPattern::ConvertOpToLLVMPattern;
+
+    LogicalResult matchAndRewrite(P4HIR::StructFieldRefOp op, OpAdaptor adaptor,
+                                  ConversionPatternRewriter &rewriter) const override {
+        // Leave the reference chain in P4HIR if one of its accesses cannot be guarded.
+        if (failed(collectArrayBoundsChecks(op.getResult(), op, rewriter))) return failure();
+
+        auto objectType = cast<P4HIR::ReferenceType>(op.getInput().getType()).getObjectType();
+        auto structType = getTypeConverter()->convertType(objectType);
+        if (!structType) return rewriter.notifyMatchFailure(op, "unsupported struct type");
+
+        auto fieldIndex = static_cast<int32_t>(op.getFieldIndex());
+        rewriter.replaceOpWithNewOp<LLVM::GEPOp>(op, getPtrType(), structType, adaptor.getInput(),
+                                                 ArrayRef<LLVM::GEPArg>{0, fieldIndex},
+                                                 LLVM::GEPNoWrapFlags::inbounds);
+        return success();
+    }
+};
+
+struct ArrayElementRefOpConversion : public ConvertOpToLLVMPattern<P4HIR::ArrayElementRefOp> {
+    using ConvertOpToLLVMPattern::ConvertOpToLLVMPattern;
+
+    LogicalResult matchAndRewrite(P4HIR::ArrayElementRefOp op, OpAdaptor adaptor,
+                                  ConversionPatternRewriter &rewriter) const override {
+        // Leave the reference chain in P4HIR if one of its accesses cannot be guarded.
+        if (failed(collectArrayBoundsChecks(op.getResult(), op, rewriter))) return failure();
+
+        auto objectType = cast<P4HIR::ReferenceType>(op.getInput().getType()).getObjectType();
+        auto arrayType =
+            dyn_cast_if_present<LLVM::LLVMArrayType>(getTypeConverter()->convertType(objectType));
+        if (!arrayType) return rewriter.notifyMatchFailure(op, "unsupported array type");
+
+        auto replaceWithGEP = [&](LLVM::GEPArg index) {
+            rewriter.replaceOpWithNewOp<LLVM::GEPOp>(
+                op, getPtrType(), arrayType, adaptor.getInput(), ArrayRef<LLVM::GEPArg>{0, index},
+                LLVM::GEPNoWrapFlags::inbounds);
+        };
+
+        auto loc = op.getLoc();
+        if (auto index = getConstantIndexInBounds(op.getIndex(), arrayType.getNumElements())) {
+            replaceWithGEP(getConstantGEPIndex(rewriter, loc, getIndexType(), *index));
+            return success();
+        }
+
+        auto indexType = cast<IntegerType>(getIndexType());
+        Value index = getIntegerIndex(rewriter, loc, op.getIndex(), adaptor.getIndex(), indexType);
+        index = createIntCast(index, indexType, loc, rewriter, isSignedIndex(op.getIndex()));
+
+        // An out-of-bounds GEP may produce poison. The reference can only feed
+        // further projections and accesses guarded by the original indices.
+        replaceWithGEP(index);
         return success();
     }
 };
@@ -527,10 +916,30 @@ void P4::P4MLIR::populateP4HIRToLLVMTypeConversion(LLVMTypeConverter &converter)
         return LLVM::LLVMPointerType::get(refType.getContext());
     });
 
+    // Structs lower to literal packed LLVM structs with the fields in the same order, so that
+    // field indices carry over, and without padding between fields.
+    converter.addConversion([&converter](P4HIR::StructType structType) -> std::optional<Type> {
+        SmallVector<Type> fieldTypes;
+        for (const auto &field : structType.getElements()) {
+            auto fieldType = converter.convertType(field.type);
+            if (!fieldType) return std::nullopt;
+            fieldTypes.push_back(fieldType);
+        }
+        return LLVM::LLVMStructType::getLiteral(structType.getContext(), fieldTypes,
+                                                /*isPacked=*/true);
+    });
+
+    converter.addConversion([&converter](P4HIR::ArrayType arrayType) -> std::optional<Type> {
+        auto elementType = converter.convertType(arrayType.getElementType());
+        if (!elementType) return std::nullopt;
+        return LLVM::LLVMArrayType::get(elementType, arrayType.getSize());
+    });
+
     converter.addTypeAttributeConversion(
         [&converter](P4HIR::BitsType bitsType,
                      P4HIR::IntAttr attr) -> LLVMTypeConverter::AttributeConversionResult {
-            // bit<0> lowers to an empty struct, so it cannot use an IntegerAttr.
+            // bit<0> lowers to the empty struct, so its only value is `#llvm.zero`.
+            if (bitsType.getWidth() == 0) return LLVM::ZeroAttr::get(bitsType.getContext());
             if (auto convertedType = dyn_cast<IntegerType>(converter.convertType(bitsType))) {
                 return IntegerAttr::get(convertedType, attr.getValue());
             }
@@ -541,6 +950,27 @@ void P4::P4MLIR::populateP4HIRToLLVMTypeConversion(LLVMTypeConverter &converter)
         [&converter](P4HIR::BoolType boolType, P4HIR::BoolAttr attr) {
             return IntegerAttr::get(converter.convertType(boolType), attr.getValue() ? 1 : 0);
         });
+
+    converter.addTypeAttributeConversion(
+        [&converter](Type type,
+                     P4HIR::AggAttr attr) -> LLVMTypeConverter::AttributeConversionResult {
+            if (!converter.convertType(type))
+                return LLVMTypeConverter::AttributeConversionResult::abort();
+            SmallVector<Attribute> fields;
+            for (auto field : attr.getFields().getAsRange<TypedAttr>()) {
+                auto converted = converter.convertTypeAttribute(field.getType(), field);
+                if (!converted || !*converted)
+                    return LLVMTypeConverter::AttributeConversionResult::abort();
+                fields.push_back(*converted);
+            }
+            auto isZero = [](Attribute field) {
+                if (auto integer = dyn_cast<IntegerAttr>(field))
+                    return integer.getValue().isZero();
+                return isa<LLVM::ZeroAttr>(field);
+            };
+            if (llvm::all_of(fields, isZero)) return LLVM::ZeroAttr::get(attr.getContext());
+            return ArrayAttr::get(attr.getContext(), fields);
+        });
 }
 
 void P4::P4MLIR::populateP4HIRToLLVMConversionPatterns(LLVMTypeConverter &converter,
@@ -550,5 +980,9 @@ void P4::P4MLIR::populateP4HIRToLLVMConversionPatterns(LLVMTypeConverter &conver
                  BrOpConversion, CondBrOpConversion, ConcatOpConversion, SliceOpConversion,
                  CastOpConversion, ReadOpConversion, AssignOpConversion, LifetimeEndOpConversion>(
         converter);
+    patterns.add<AggregateOpConversion<P4HIR::StructOp>, AggregateOpConversion<P4HIR::ArrayOp>,
+                 AggregateCmpOpConversion, StructExtractOpConversion, ArrayGetOpConversion>(
+        converter);
     patterns.add<VariableOpConversion, LifetimeStartOpConversion>(converter, initializeVariables);
+    patterns.add<StructFieldRefOpConversion, ArrayElementRefOpConversion>(converter);
 }
