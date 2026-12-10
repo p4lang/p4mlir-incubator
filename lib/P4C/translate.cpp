@@ -2372,11 +2372,42 @@ bool P4HIRConverter::preorder(const P4::IR::P4Parser *parser) {
     {
         SymbolScope symbols(p4Symbols);
 
+        // Selects without a default case reject with error.NoMatch through a dedicated state,
+        // if the program declares that error.
+        noMatchState = {};
+        noMatchError = {};
+        noMatchUsed = false;
+        if (const auto *program = findContext<P4::IR::P4Program>()) {
+            for (const auto *object : program->objects) {
+                const auto *errorDecl = object->to<P4::IR::Type_Error>();
+                if (!errorDecl) continue;
+                auto errorType = mlir::dyn_cast<P4HIR::ErrorType>(getOrCreateType(errorDecl));
+                if (errorType && errorType.indexOf("NoMatch"))
+                    noMatchError = P4HIR::ErrorCodeAttr::get(errorType, "NoMatch");
+            }
+        }
+        if (noMatchError) {
+            std::string name = "noMatch";
+            for (unsigned suffix = 0; parser->states.getDeclaration(std::string_view(name));
+                 ++suffix)
+                name = "noMatch_" + std::to_string(suffix);
+            noMatchState = mlir::SymbolRefAttr::get(context(), name);
+        }
+
         // Materialize locals
         visit(parser->parserLocals);
 
         // Walk over all states, materializing the bodies
         visit(parser->states);
+
+        if (noMatchUsed) {
+            auto noMatchLoc = getEndLoc(builder, parser);
+            auto stateOp = P4HIR::ParserStateOp::create(
+                builder, noMatchLoc, noMatchState.getLeafReference(), mlir::DictionaryAttr());
+            mlir::OpBuilder::InsertionGuard stateGuard(builder);
+            builder.setInsertionPointToStart(&stateOp.getBody().emplaceBlock());
+            P4HIR::ParserRejectOp::create(builder, noMatchLoc, noMatchError);
+        }
 
         // Create default transition (to start state)
         P4HIR::ParserTransitionOp::create(
@@ -2487,16 +2518,22 @@ bool P4HIRConverter::preorder(const P4::IR::SelectExpression *select) {
             mlir::SymbolRefAttr::get(context(), nextState->name.string_view()));
     }
 
-    // If there is no default case, then synthesize one explicitly
-    // FIXME: signal `error.NoMatch` error.
+    // If there is no default case, then synthesize one explicitly that rejects with
+    // error.NoMatch (or plainly when the program does not declare that error).
     if (!hasDefaultCase) {
         auto endLoc = getEndLoc(builder, select);
+        mlir::SymbolRefAttr noMatchTarget =
+            mlir::SymbolRefAttr::get(context(), P4::IR::ParserState::reject.string_view());
+        if (noMatchState) {
+            noMatchTarget = noMatchState;
+            noMatchUsed = true;
+        }
         P4HIR::ParserSelectCaseOp::create(
             builder, endLoc,
             [&](mlir::OpBuilder &b, mlir::Location) {
                 P4HIR::YieldOp::create(b, endLoc, getUniversalSetConstant(endLoc));
             },
-            mlir::SymbolRefAttr::get(context(), P4::IR::ParserState::reject.string_view()));
+            noMatchTarget);
     }
 
     return false;
