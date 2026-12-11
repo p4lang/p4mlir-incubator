@@ -6,9 +6,9 @@
 
 // RUN: p4mlir-translate --typeinference-only %s | FileCheck %s
 
-// CHECK: !E = !p4hir.header<"E", __valid: !validity_bit>
-// CHECK: !H = !p4hir.header<"H", x: !b32i, y: !b32i, __valid: !validity_bit>
-// CHECK: !Ethernet = !p4hir.header<"Ethernet", src: !b48i, dest: !b48i, type: !EthTypes, b: !p4hir.bool, s: !Internal, v: !p4hir.varbit<32>, __valid: !validity_bit>
+// CHECK: !E = !p4hir.header<"E", valid$: !validity_bit>
+// CHECK: !H = !p4hir.header<"H", x: !b32i, y: !b32i, valid$: !validity_bit>
+// CHECK: !Ethernet = !p4hir.header<"Ethernet", src: !b48i, dest: !b48i, type: !EthTypes, b: !p4hir.bool, s: !Internal, v: !p4hir.varbit<32>, valid$: !validity_bit>
 // CHECK: !Headers = !p4hir.struct<"Headers", eth: !Ethernet>
 
 header E {}
@@ -70,8 +70,8 @@ action test3() {
   H h1 = ...;
   // CHECK:  %[[h1:.*]] = p4hir.variable ["h1", init] : <!H>
   // CHECK:  %[[invalid:.*]] = p4hir.const #invalid
-  // CHECK:  %[[__valid_field_ref:.*]] = p4hir.struct_field_ref %[[h1]]["__valid"] : <!H>
-  // CHECK:  p4hir.assign %[[invalid]], %[[__valid_field_ref]] : <!validity_bit>  
+  // CHECK:  %[[VALID__FIELD_REF:.*]] = p4hir.struct_field_ref %[[h1]]["valid$"] : <!H>
+  // CHECK:  p4hir.assign %[[invalid]], %[[VALID__FIELD_REF]] : <!validity_bit>  
   H h2 = { y=5, ... };   // initialize h2 with a header that is valid, field x 0,
                          // field y 5
   H h3 = { ... };        // initialize h3 with a header that is valid, field x 0, field y 0
@@ -80,8 +80,8 @@ action test3() {
 // CHECK-LABEL: p4hir.func action @test1
 action test1(inout Headers h) {
     // CHECK: %[[eth_field_ref:.*]] = p4hir.struct_field_ref %arg0["eth"] : <!Headers>
-    // CHECK: %[[__valid_field_ref:.*]] = p4hir.struct_field_ref %[[eth_field_ref]]["__valid"] : <!Ethernet>
-    // CHECK: %[[val:.*]] = p4hir.read %[[__valid_field_ref]] : <!validity_bit>
+    // CHECK: %[[VALID__FIELD_REF:.*]] = p4hir.struct_field_ref %[[eth_field_ref]]["valid$"] : <!Ethernet>
+    // CHECK: %[[val:.*]] = p4hir.read %[[VALID__FIELD_REF]] : <!validity_bit>
     // CHECK: %[[valid:.*]] = p4hir.const #valid
     // CHECK: %[[eq:.*]] = p4hir.cmp(eq, %[[val]] : !validity_bit, %[[valid]] : !validity_bit)
     // CHECK: %[[not:.*]] = p4hir.unary(not, %[[eq]]) : !p4hir.bool
@@ -126,8 +126,8 @@ action assign_header() {
 action assign_invalid_header() {
   // CHECK:           %[[e:.*]] = p4hir.variable ["e"] : <!Ethernet>
   // CHECK:           %[[invalid:.*]] = p4hir.const #invalid
-  // CHECK:           %[[__valid_field_ref:.*]] = p4hir.struct_field_ref %[[e]]["__valid"] : <!Ethernet>
-  // CHECK:           p4hir.assign %[[invalid]], %[[__valid_field_ref]] : <!validity_bit>
+  // CHECK:           %[[VALID__FIELD_REF:.*]] = p4hir.struct_field_ref %[[e]]["valid$"] : <!Ethernet>
+  // CHECK:           p4hir.assign %[[invalid]], %[[VALID__FIELD_REF]] : <!validity_bit>
   // CHECK:           p4hir.return
 
   Ethernet e;
@@ -146,23 +146,23 @@ action compare_varbits(inout Hwvb h) {
 
 // CHECK-LABEL: test_valid_bit
 action test_valid_bit(inout H h) {
-  // CHECK-DAG: %[[VALID_REF_1:.*]] = p4hir.struct_field_ref %arg0["__valid"] : <!H>
+  // CHECK-DAG: %[[VALID_REF_1:.*]] = p4hir.struct_field_ref %arg0["valid$"] : <!H>
   // CHECK-DAG: %[[VALID_1:.*]] = p4hir.read %[[VALID_REF_1]] : <!validity_bit>
   // CHECK-DAG: %[[CST_VALID_1:.*]] = p4hir.const #valid
   // CHECK-DAG: %[[EQ_1:.*]] = p4hir.cmp(eq, %[[VALID_1]] : !validity_bit, %[[CST_VALID_1]] : !validity_bit)
   // CHECK-DAG: p4hir.if %[[EQ_1]] {
   // CHECK-DAG:   %[[CST_INVALID:.*]] = p4hir.const #invalid
-  // CHECK-DAG:   %[[VALID_REF_2:.*]] = p4hir.struct_field_ref %arg0["__valid"] : <!H>
+  // CHECK-DAG:   %[[VALID_REF_2:.*]] = p4hir.struct_field_ref %arg0["valid$"] : <!H>
   // CHECK-DAG:   p4hir.assign %[[CST_INVALID]], %[[VALID_REF_2]] : <!validity_bit>
   // CHECK-DAG: }
-  // CHECK-DAG: %[[VALID_REF_3:.*]] = p4hir.struct_field_ref %arg0["__valid"] : <!H>
+  // CHECK-DAG: %[[VALID_REF_3:.*]] = p4hir.struct_field_ref %arg0["valid$"] : <!H>
   // CHECK-DAG: %[[VALID_3:.*]] = p4hir.read %[[VALID_REF_3]] : <!validity_bit>
   // CHECK-DAG: %[[CST_VALID_2:.*]] = p4hir.const #valid
   // CHECK-DAG: %[[EQ_2:.*]] = p4hir.cmp(eq, %[[VALID_3]] : !validity_bit, %[[CST_VALID_2]] : !validity_bit)
   // CHECK-DAG: %[[NOT_EQ_2:.*]] = p4hir.unary(not, %[[EQ_2]]) : !p4hir.bool
   // CHECK-DAG: p4hir.if %[[NOT_EQ_2]] {
   // CHECK-DAG:   %[[CST_VALID_3:.*]] = p4hir.const #valid
-  // CHECK-DAG:   %[[VALID_REF_4:.*]] = p4hir.struct_field_ref %arg0["__valid"] : <!H>
+  // CHECK-DAG:   %[[VALID_REF_4:.*]] = p4hir.struct_field_ref %arg0["valid$"] : <!H>
   // CHECK-DAG:   p4hir.assign %[[CST_VALID_3]], %[[VALID_REF_4]] : <!validity_bit>
   // CHECK-DAG: }
 

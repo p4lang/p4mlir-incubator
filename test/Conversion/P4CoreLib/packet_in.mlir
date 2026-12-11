@@ -12,10 +12,10 @@
 !validity_bit = !p4hir.validity.bit
 #in = #p4hir<dir in>
 #out = #p4hir<dir out>
-!header_bottom = !p4hir.header<"header_bottom", length: !b8i, data: !p4hir.varbit<256>, __valid: !validity_bit>
-!header_one = !p4hir.header<"header_one", type: !b8i, data: !b8i, __valid: !validity_bit>
-!header_top = !p4hir.header<"header_top", skip: !b8i, __valid: !validity_bit>
-!header_two = !p4hir.header<"header_two", type: !b8i, data: !b16i, __valid: !validity_bit>
+!header_bottom = !p4hir.header<"header_bottom", length: !b8i, data: !p4hir.varbit<256>, valid$: !validity_bit>
+!header_one = !p4hir.header<"header_one", type: !b8i, data: !b8i, valid$: !validity_bit>
+!header_top = !p4hir.header<"header_top", skip: !b8i, valid$: !validity_bit>
+!header_two = !p4hir.header<"header_two", type: !b8i, data: !b16i, valid$: !validity_bit>
 #int1_b8i = #p4hir.int<1> : !b8i
 #int256_b32i = #p4hir.int<256> : !b32i
 #int2_b8i = #p4hir.int<2> : !b8i

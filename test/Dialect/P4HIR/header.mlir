@@ -6,7 +6,7 @@
 
 !validity_bit = !p4hir.validity.bit
 !b32i = !p4hir.bit<32>
-!H = !p4hir.header<"H", x: !b32i, y: !b32i, __valid: !validity_bit>
+!H = !p4hir.header<"H", x: !b32i, y: !b32i, valid$: !validity_bit>
 
 #invalid = #p4hir<validity.bit invalid> : !validity_bit
 #valid = #p4hir<validity.bit valid> : !validity_bit
@@ -26,12 +26,12 @@ module {
     p4hir.assign %hdr_H, %h : <!H>
     
     %invalid = p4hir.const #invalid
-    %__valid_field_ref = p4hir.struct_field_ref %h["__valid"] : <!H>
-    p4hir.assign %invalid, %__valid_field_ref : <!validity_bit>
+    %valid$_field_ref = p4hir.struct_field_ref %h["valid$"] : <!H>
+    p4hir.assign %invalid, %valid$_field_ref : <!validity_bit>
 
     %val = p4hir.read %h : <!H>
-    %__valid = p4hir.struct_extract %val["__valid"] : !H
-    %eq = p4hir.cmp(eq, %__valid : !validity_bit, %invalid : !validity_bit)
+    %valid$ = p4hir.struct_extract %val["valid$"] : !H
+    %eq = p4hir.cmp(eq, %valid$ : !validity_bit, %invalid : !validity_bit)
     p4hir.if %eq {
       %x_field_ref = p4hir.struct_field_ref %h["x"] : <!H>
       %c42_b32i = p4hir.const #int42_b32i

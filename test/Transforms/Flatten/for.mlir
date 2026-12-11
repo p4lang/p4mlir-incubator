@@ -9,7 +9,7 @@
 !b32i = !p4hir.bit<32>
 !infint = !p4hir.infint
 !arr = !p4hir.array<16 x !b32i>
-!h = !p4hir.header<"h", f: !b32i, __valid: !p4hir.validity.bit>
+!h = !p4hir.header<"h", f: !b32i, valid$: !p4hir.validity.bit>
 !hs = !p4hir.header_stack<4 x !h>
 !arr1 = !p4hir.array<1 x !b32i>
 !arr0 = !p4hir.array<0 x !b32i>
