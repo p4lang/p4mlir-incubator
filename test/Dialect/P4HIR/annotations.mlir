@@ -33,7 +33,7 @@
 !PortId_32_t = !p4hir.alias<"PortId_32_t" annotations {p4runtime_translation = ["p4.org/psa/v1/PortId_32_t", ",", "32"]}, !b9i>
 #int1_b8i = #p4hir.int<1> : !b8i
 !PreservedFieldList = !p4hir.ser_enum<"PreservedFieldList" {p4runtime_translation = ["p4.org/psa/v1/foo", ",", "enum"]}, !b8i, Field : #int1_b8i>
-!packet_in_header_t = !p4hir.header<"packet_in_header_t" {controller_header = ["packet_in"]}, ingress_port: !PortId_32_t {id = ["1"]}, target_egress_port: !PortId_32_t {id = ["2"]}, __valid: !validity_bit>
+!packet_in_header_t = !p4hir.header<"packet_in_header_t" {controller_header = ["packet_in"]}, ingress_port: !PortId_32_t {id = ["1"]}, target_egress_port: !PortId_32_t {id = ["2"]}, valid$: !validity_bit>
 #PreservedFieldList_Field = #p4hir.enum_field<Field, !PreservedFieldList> : !PreservedFieldList
 !Meta = !p4hir.struct<"Meta" {controller_header = ["foo"]}, b: !b1i {field_list = #PreservedFieldList_Field}, f: !PreservedFieldList>
 

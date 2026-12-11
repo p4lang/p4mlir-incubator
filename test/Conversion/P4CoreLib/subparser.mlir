@@ -13,9 +13,9 @@
 #in = #p4hir<dir in>
 #out = #p4hir<dir out>
 #undir = #p4hir<dir undir>
-!h1_t = !p4hir.header<"h1_t", hdr_type: !b8i, op1: !b8i, next_hdr_type: !b8i, __valid: !validity_bit>
-!h2_t = !p4hir.header<"h2_t", hdr_type: !b8i, f1: !b8i, next_hdr_type: !b8i, __valid: !validity_bit>
-!h3_t = !p4hir.header<"h3_t", hdr_type: !b8i, data: !b8i, __valid: !validity_bit>
+!h1_t = !p4hir.header<"h1_t", hdr_type: !b8i, op1: !b8i, next_hdr_type: !b8i, valid$: !validity_bit>
+!h2_t = !p4hir.header<"h2_t", hdr_type: !b8i, f1: !b8i, next_hdr_type: !b8i, valid$: !validity_bit>
+!h3_t = !p4hir.header<"h3_t", hdr_type: !b8i, data: !b8i, valid$: !validity_bit>
 #int2_b8i = #p4hir.int<2> : !b8i
 #int3_b8i = #p4hir.int<3> : !b8i
 !headers = !p4hir.struct<"headers", h1: !h1_t, h2: !h2_t, h3: !h3_t>

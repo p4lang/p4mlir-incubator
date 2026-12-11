@@ -37,8 +37,8 @@
 #out = #p4hir<dir out>
 #undir = #p4hir<dir undir>
 !Deparser_type_H = !p4hir.control<"Deparser"<!type_H> annotations {deparser = []}, (!packet_out, !type_H)>
-!data_t = !p4hir.header<"data_t", f: !b8i, __valid: !validity_bit>
-!data_t16_ = !p4hir.header<"data_t16", f: !b16i, __valid: !validity_bit>
+!data_t = !p4hir.header<"data_t", f: !b8i, valid$: !validity_bit>
+!data_t16_ = !p4hir.header<"data_t16", f: !b16i, valid$: !validity_bit>
 !standard_metadata_t = !p4hir.struct<"standard_metadata_t" {metadata = [], name = "standard_metadata"}, ingress_port: !b9i, egress_spec: !b9i, egress_port: !b9i, instance_type: !b32i, packet_length: !b32i, enq_timestamp: !b32i {alias = ["queueing_metadata.enq_timestamp"]}, enq_qdepth: !b19i {alias = ["queueing_metadata.enq_qdepth"]}, deq_timedelta: !b32i {alias = ["queueing_metadata.deq_timedelta"]}, deq_qdepth: !b19i {alias = ["queueing_metadata.deq_qdepth"]}, ingress_global_timestamp: !b48i {alias = ["intrinsic_metadata.ingress_global_timestamp"]}, egress_global_timestamp: !b48i {alias = ["intrinsic_metadata.egress_global_timestamp"]}, mcast_grp: !b16i {alias = ["intrinsic_metadata.mcast_grp"]}, egress_rid: !b16i {alias = ["intrinsic_metadata.egress_rid"]}, checksum_error: !b1i, parser_error: !error, priority: !b3i {alias = ["intrinsic_metadata.priority"]}>
 #int0_b9i = #p4hir.int<0> : !b9i
 #int10_b9i = #p4hir.int<10> : !b9i
@@ -293,8 +293,8 @@ module @p4_main {
     p4hir.control_local @__local_ingress_standard_metadata_0 = %arg2 : !p4hir.ref<!standard_metadata_t>
     p4hir.control_apply {
       %h2_field_ref = p4hir.struct_field_ref %arg0["h2"] : <!headers>
-      %__valid_field_ref = p4hir.struct_field_ref %h2_field_ref["__valid"] : <!data_t16_>
-      %val = p4hir.read %__valid_field_ref : <!validity_bit>
+      %valid$_field_ref = p4hir.struct_field_ref %h2_field_ref["valid$"] : <!data_t16_>
+      %val = p4hir.read %valid$_field_ref : <!validity_bit>
       %valid = p4hir.const #valid
       %eq = p4hir.cmp(eq, %val : !validity_bit, %valid : !validity_bit)
       p4hir.if %eq {
@@ -304,8 +304,8 @@ module @p4_main {
         p4hir.assign %cast, %egress_spec_field_ref : <!b9i>
       } else {
         %h3_field_ref = p4hir.struct_field_ref %arg0["h3"] : <!headers>
-        %__valid_field_ref_0 = p4hir.struct_field_ref %h3_field_ref["__valid"] : <!data_t>
-        %val_1 = p4hir.read %__valid_field_ref_0 : <!validity_bit>
+        %valid$_field_ref_0 = p4hir.struct_field_ref %h3_field_ref["valid$"] : <!data_t>
+        %val_1 = p4hir.read %valid$_field_ref_0 : <!validity_bit>
         %valid_2 = p4hir.const #valid
         %eq_3 = p4hir.cmp(eq, %val_1 : !validity_bit, %valid_2 : !validity_bit)
         p4hir.if %eq_3 {

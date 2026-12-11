@@ -18,7 +18,7 @@
 #in = #p4hir<dir in>
 #out = #p4hir<dir out>
 #undir = #p4hir<dir undir>
-!Header = !p4hir.header<"Header", data: !b32i, __valid: !validity_bit>
+!Header = !p4hir.header<"Header", data: !b32i, valid$: !validity_bit>
 #int0_infint = #p4hir.int<0> : !infint
 #int1_infint = #p4hir.int<1> : !infint
 !arr_2xHeader = !p4hir.array<2x!Header>

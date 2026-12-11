@@ -8,8 +8,8 @@
 !b16i = !p4hir.bit<16>
 !b32i = !p4hir.bit<32>
 !validity_bit = !p4hir.validity.bit
-!header_one = !p4hir.header<"header_one", type: !b8i, data: !b8i, __valid: !validity_bit>
-!header_two = !p4hir.header<"header_two", type: !b8i, data: !b16i, __valid: !validity_bit>
+!header_one = !p4hir.header<"header_one", type: !b8i, data: !b8i, valid$: !validity_bit>
+!header_two = !p4hir.header<"header_two", type: !b8i, data: !b16i, valid$: !validity_bit>
 !hs_2ht = !p4hir.header_stack<2x!header_two>
 !hu = !p4hir.header_union<"hu", h1: !header_one, h2: !header_two>
 !struct_int = !p4hir.struct<"headers_int", t5: !hu>

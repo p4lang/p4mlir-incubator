@@ -16,7 +16,7 @@
 #int1_i32i = #p4hir.int<1> : !i32i
 #int2_i32i = #p4hir.int<2> : !i32i
 #int3_b9i = #p4hir.int<3> : !b9i
-!H = !p4hir.header<"T", t1: !i32i, t2: !b32i, t3: !b9i, __valid: !validity_bit>
+!H = !p4hir.header<"T", t1: !i32i, t2: !b32i, t3: !b9i, valid$: !validity_bit>
 #valid = #p4hir<validity.bit valid> : !validity_bit
 
 module {

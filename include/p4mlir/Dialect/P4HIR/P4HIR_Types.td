@@ -507,7 +507,7 @@ def HeaderType : StructLikeType<"Header", "header"> {
     Represents a structure of name, value pairs.
     !p4hir.header<"name", fieldName1: Type1, fieldName2: Type2>
 
-    Special field named "__valid" of type !p4hir.validity.bit is used to
+    Special field named "valid$" of type !p4hir.validity.bit is used to
     represent validity bit
   }];
 
@@ -522,7 +522,7 @@ def HeaderType : StructLikeType<"Header", "header"> {
 
   // This adds more C++ stuff into parent extraClassDeclaration
   let extraClassDeclaration = commonClassDeclaration # [{
-    static constexpr llvm::StringRef validityBit = "__valid";
+    static constexpr llvm::StringRef validityBit = "valid$";
   }];
 }
 
@@ -547,10 +547,10 @@ def HeaderStackType : StructLikeType<"HeaderStack", "header_stack"> {
   let description = [{
     A header stack is a fixed-size array of headers with the same type.
     The valid elements of a header stack need not be contiguous.
-    !p4hir.header_stack<n x hdr, __nextIndex : !p4hir.bit<32>>
+    !p4hir.header_stack<n x hdr, nextIndex$ : !p4hir.bit<32>>
 
     We model header stack as an struct containing "data" field of array
-    type and a field "__nextIndex" of type !p4hir.bit<32> that is used
+    type and a field "nextIndex$" of type !p4hir.bit<32> that is used
     to represent next valid index.
   }];
 
@@ -562,7 +562,7 @@ def HeaderStackType : StructLikeType<"HeaderStack", "header_stack"> {
 
   let extraClassDeclaration = commonClassDeclaration # [{
     static constexpr llvm::StringRef dataFieldName = "data";
-    static constexpr llvm::StringRef nextIndexFieldName = "nextIndex";
+    static constexpr llvm::StringRef nextIndexFieldName = "nextIndex$";
 
     ArrayType getDataType() const;
     size_t getArraySize() const;
