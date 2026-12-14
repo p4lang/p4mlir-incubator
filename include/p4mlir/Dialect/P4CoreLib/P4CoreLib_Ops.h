@@ -19,7 +19,7 @@
 namespace mlir::P4MLIR::P4CoreLib {
 
 struct PacketResource : public mlir::SideEffects::Resource::Base<PacketResource> {
-    mlir::StringRef getName() final { return "Packet"; }
+    mlir::StringRef getName() const final { return "Packet"; }
 };
 
 }  // namespace mlir::P4MLIR::P4CoreLib

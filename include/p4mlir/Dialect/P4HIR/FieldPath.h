@@ -366,20 +366,6 @@ inline llvm::raw_ostream &operator<<(llvm::raw_ostream &os, const FieldPath &pat
 namespace llvm {
 template <>
 struct DenseMapInfo<P4::P4MLIR::P4HIR::FieldPath> {
-    static inline P4::P4MLIR::P4HIR::FieldPath getEmptyKey() {
-        P4::P4MLIR::P4HIR::FieldPath specialEmpty(DenseMapInfo<mlir::Type>::getEmptyKey(),
-                                                  DenseMapInfo<mlir::Type>::getEmptyKey(),
-                                                  DenseMapInfo<unsigned>::getEmptyKey());
-        return specialEmpty;
-    }
-
-    static inline P4::P4MLIR::P4HIR::FieldPath getTombstoneKey() {
-        P4::P4MLIR::P4HIR::FieldPath specialTombstone(DenseMapInfo<mlir::Type>::getTombstoneKey(),
-                                                      DenseMapInfo<mlir::Type>::getTombstoneKey(),
-                                                      DenseMapInfo<unsigned>::getTombstoneKey());
-        return specialTombstone;
-    }
-
     static unsigned getHashValue(const P4::P4MLIR::P4HIR::FieldPath &path) {
         return llvm::hash_combine(path.getRootType(), path.getType(), path.getFieldID());
     }
