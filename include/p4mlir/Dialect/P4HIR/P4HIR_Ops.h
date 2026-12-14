@@ -30,7 +30,7 @@
 namespace P4::P4MLIR::P4HIR {
 struct ExternResource
     : public mlir::SideEffects::Resource::Base<ExternResource> {
-  mlir::StringRef getName() final { return "P4 Extern"; }
+    mlir::StringRef getName() const final { return "P4 Extern"; }
 };
 
 void buildTerminatedBody(mlir::OpBuilder &builder, mlir::Location loc);
