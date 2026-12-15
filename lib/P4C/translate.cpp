@@ -1679,7 +1679,7 @@ mlir::Value P4HIRConverter::emitHeaderStackBuiltInMethod(mlir::Location loc,
 
 bool P4HIRConverter::preorder(const P4::IR::MethodCallExpression *mce) {
     ConversionTracer trace("Converting ", mce);
-    const auto *instance =
+    const auto instance =
         P4::MethodInstance::resolve(mce, this, typeMap, false, getChildContext());
     const auto &params = instance->originalMethodType->parameters->parameters;
 
