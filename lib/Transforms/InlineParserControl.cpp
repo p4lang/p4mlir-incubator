@@ -37,12 +37,18 @@ namespace {
 
 struct InlineControlsPass : public P4::P4MLIR::impl::InlineControlsBase<InlineControlsPass> {
     InlineControlsPass() = default;
+    explicit InlineControlsPass(InlinerConfig config) : config(std::move(config)) {}
     void runOnOperation() override;
+
+    InlinerConfig config;
 };
 
 struct InlineParsersPass : public P4::P4MLIR::impl::InlineParsersBase<InlineParsersPass> {
     InlineParsersPass() = default;
+    explicit InlineParsersPass(InlinerConfig config) : config(std::move(config)) {}
     void runOnOperation() override;
+
+    InlinerConfig config;
 };
 
 // Based on InliningUtils::remapInlinedLocations
@@ -97,8 +103,8 @@ struct InstantiateOpInlineHelper {
         llvm::function_ref<std::string(mlir::Operation *, llvm::StringRef, llvm::StringRef)>;
 
     InstantiateOpInlineHelper(mlir::RewriterBase &rewriter, P4HIR::InstantiateOp instOp,
-                              mlir::DominanceInfo *domInfo = nullptr)
-        : rewriter(rewriter), instOp(instOp), domInfo(domInfo) {}
+                              const InlinerConfig &config, mlir::DominanceInfo *domInfo = nullptr)
+        : rewriter(rewriter), instOp(instOp), config(config), domInfo(domInfo) {}
 
     mlir::LogicalResult init() {
         callee = P4HIR::lookupSymbol<OpTy>(instOp, instOp.getCallee());
@@ -149,6 +155,7 @@ struct InstantiateOpInlineHelper {
         mlir::Operation *newOp = rewriter.clone(*ctorArg.getDefiningOp(), mapper);
         adjustClonedOp(newOp, renameCb);
         mapper.map(op->getResults(), newOp->getResults());
+        config.getCloneCallback()(op, newOp, instOp);
         return newOp;
     }
 
@@ -160,6 +167,7 @@ struct InstantiateOpInlineHelper {
 
         mlir::Operation *newOp = rewriter.clone(*op, mapper);
         adjustClonedOp(newOp, renameCb);
+        config.getCloneCallback()(op, newOp, instOp);
         return newOp;
     }
 
@@ -196,6 +204,7 @@ struct InstantiateOpInlineHelper {
 
     mlir::RewriterBase &rewriter;
     P4HIR::InstantiateOp instOp;
+    const InlinerConfig &config;
     mlir::DominanceInfo *domInfo;
     OpTy caller;
     OpTy callee;
@@ -547,6 +556,7 @@ struct ControlOpInlineHelper : public InstantiateOpInlineHelper<P4HIR::ControlOp
                         rewriter, controlLocalOp.getLoc(), controlLocalOp.getSymName(),
                         info.localStorage);
                     adjustClonedOp(newControlLocal, renameCb);
+                    config.getCloneCallback()(&op, newControlLocal, instOp);
                 }
             } else if (auto controlApplyOp = mlir::dyn_cast<P4HIR::ControlApplyOp>(op)) {
                 calleeControlApplyRegion = &controlApplyOp.getBody();
@@ -635,7 +645,8 @@ struct ControlOpInlineHelper : public InstantiateOpInlineHelper<P4HIR::ControlOp
 };
 
 template <typename InlinerT>
-static void inlineIteratively(mlir::ModuleOp mod, mlir::DominanceInfo *domInfo = nullptr) {
+static void inlineIteratively(mlir::ModuleOp mod, const InlinerConfig &config,
+                              mlir::DominanceInfo *domInfo = nullptr) {
     mlir::IRRewriter rewriter(mod.getContext());
 
     // Inline iteratively until we cannot inline any more.
@@ -647,24 +658,34 @@ static void inlineIteratively(mlir::ModuleOp mod, mlir::DominanceInfo *domInfo =
         mod->walk([&](P4HIR::InstantiateOp instOp) { instOps.push_back(instOp); });
 
         for (P4HIR::InstantiateOp instOp : instOps)
-            if (InlinerT(rewriter, instOp, domInfo).doInlining().succeeded()) madeChanges = true;
+            if (InlinerT(rewriter, instOp, config, domInfo).doInlining().succeeded())
+                madeChanges = true;
     } while (madeChanges);
 }
 
 }  // namespace
 
 void InlineParsersPass::runOnOperation() {
-    inlineIteratively<ParserOpInlineHelper>(getOperation());
+    inlineIteratively<ParserOpInlineHelper>(getOperation(), config);
 }
 
 void InlineControlsPass::runOnOperation() {
-    inlineIteratively<ControlOpInlineHelper>(getOperation(), &getAnalysis<mlir::DominanceInfo>());
+    inlineIteratively<ControlOpInlineHelper>(getOperation(), config,
+                                             &getAnalysis<mlir::DominanceInfo>());
 }
 
 std::unique_ptr<mlir::Pass> P4::P4MLIR::createInlineParsersPass() {
     return std::make_unique<InlineParsersPass>();
 }
 
+std::unique_ptr<mlir::Pass> P4::P4MLIR::createInlineParsersPass(InlinerConfig config) {
+    return std::make_unique<InlineParsersPass>(std::move(config));
+}
+
 std::unique_ptr<mlir::Pass> P4::P4MLIR::createInlineControlsPass() {
     return std::make_unique<InlineControlsPass>();
+}
+
+std::unique_ptr<mlir::Pass> P4::P4MLIR::createInlineControlsPass(InlinerConfig config) {
+    return std::make_unique<InlineControlsPass>(std::move(config));
 }
