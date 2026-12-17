@@ -24,8 +24,8 @@
 #false = #p4hir.bool<false> : !p4hir.bool
 #in = #p4hir<dir in>
 #out = #p4hir<dir out>
-!Ethernet_h = !p4hir.header<"Ethernet_h", dstAddr: !b48i, srcAddr: !b48i, etherType: !b16i, __valid: !validity_bit>
-!ipv4_t = !p4hir.header<"ipv4_t", version: !b4i, ihl: !b4i, dscp: !b6i, ecn: !b2i, totalLen: !b16i, identification: !b16i, flag_rsvd: !b1i, flag_noFrag: !b1i, flag_more: !b1i, fragOffset: !b13i, ttl: !b8i, protocol: !b8i, hdrChecksum: !b16i, srcAddr: !b32i, dstAddr: !b32i, __valid: !validity_bit>
+!Ethernet_h = !p4hir.header<"Ethernet_h", dstAddr: !b48i, srcAddr: !b48i, etherType: !b16i, valid$: !validity_bit>
+!ipv4_t = !p4hir.header<"ipv4_t", version: !b4i, ihl: !b4i, dscp: !b6i, ecn: !b2i, totalLen: !b16i, identification: !b16i, flag_rsvd: !b1i, flag_noFrag: !b1i, flag_more: !b1i, fragOffset: !b13i, ttl: !b8i, protocol: !b8i, hdrChecksum: !b16i, srcAddr: !b32i, dstAddr: !b32i, valid$: !validity_bit>
 #int1_i10i = #p4hir.int<1> : !i10i
 #int2048_b16i = #p4hir.int<2048> : !b16i
 #int23_b8i = #p4hir.int<23> : !b8i

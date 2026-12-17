@@ -18,7 +18,7 @@
 #in = #p4hir<dir in>
 #out = #p4hir<dir out>
 #undir = #p4hir<dir undir>
-!Header = !p4hir.header<"Header", data: !b32i, __valid: !validity_bit>
+!Header = !p4hir.header<"Header", data: !b32i, valid$: !validity_bit>
 #int0_infint = #p4hir.int<0> : !infint
 #int1_infint = #p4hir.int<1> : !infint
 !arr_2xHeader = !p4hir.array<2x!Header>
@@ -72,7 +72,7 @@ module @p4_main {
     p4hir.state @start {
       p4hir.scope {
         %c0 = p4hir.const #int0_infint
-        %data_field_ref = p4hir.struct_field_ref %arg1["data"] : <!hs_2xHeader>
+        %data_field_ref = p4hir.struct_field_ref %arg1["data$"] : <!hs_2xHeader>
         %cast = p4hir.cast(%c0 : !infint) : !b32i
         %elt_ref = p4hir.array_element_ref %data_field_ref[%cast] : !p4hir.ref<!arr_2xHeader>, !b32i
         %h_out_arg = p4hir.variable ["h_out_arg"] : <!Header>
@@ -82,7 +82,7 @@ module @p4_main {
       }
       p4hir.scope {
         %c1 = p4hir.const #int1_infint
-        %data_field_ref = p4hir.struct_field_ref %arg1["data"] : <!hs_2xHeader>
+        %data_field_ref = p4hir.struct_field_ref %arg1["data$"] : <!hs_2xHeader>
         %cast = p4hir.cast(%c1 : !infint) : !b32i
         %elt_ref = p4hir.array_element_ref %data_field_ref[%cast] : !p4hir.ref<!arr_2xHeader>, !b32i
         %h_out_arg = p4hir.variable ["h_out_arg"] : <!Header>

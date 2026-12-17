@@ -47,7 +47,7 @@ module {
 #int1_b8i = #p4hir.int<1> : !b8i
 #int2_i12i = #p4hir.int<2> : !i12i
 #valid = #p4hir<validity.bit valid> : !validity_bit
-!B = !p4hir.header<"B", a: !b3i, b: !A, c: !A, __valid: !validity_bit>
+!B = !p4hir.header<"B", a: !b3i, b: !A, c: !A, valid$: !validity_bit>
 
 module @p4_main {
   // CHECK-LABEL: p4hir.func @funcA

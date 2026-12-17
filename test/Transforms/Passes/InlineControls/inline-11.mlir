@@ -8,7 +8,7 @@
 
 !b16i = !p4hir.bit<16>
 !validity_bit = !p4hir.validity.bit
-!hdr_t = !p4hir.header<"hdr_t", field: !b16i, __valid: !validity_bit>
+!hdr_t = !p4hir.header<"hdr_t", field: !b16i, valid$: !validity_bit>
 !headers = !p4hir.struct<"headers", hdr: !hdr_t>
 
 // CHECK-LABEL: module

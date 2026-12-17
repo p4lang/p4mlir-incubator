@@ -12,7 +12,7 @@
 #InnerPipe_flag = #p4hir.ctor_param<@InnerPipe, "flag"> : !p4hir.bool
 #false = #p4hir.bool<false> : !p4hir.bool
 #true = #p4hir.bool<true> : !p4hir.bool
-!MyHeader = !p4hir.header<"MyHeader", f1: !i16i, __valid: !validity_bit>
+!MyHeader = !p4hir.header<"MyHeader", f1: !i16i, valid$: !validity_bit>
 #Pipe_ctr_arg1 = #p4hir.ctor_param<@Pipe, "ctr_arg1"> : !i16i
 #int1_b10i = #p4hir.int<1> : !b10i
 #Pipe_hdr_arg = #p4hir.ctor_param<@Pipe, "hdr_arg"> : !MyHeader

@@ -24,7 +24,7 @@
 !infint = !p4hir.infint
 !validity_bit = !p4hir.validity.bit
 #in = #p4hir<dir in>
-!H = !p4hir.header<"H", z: !b0i, x: !b8i, __valid: !validity_bit>
+!H = !p4hir.header<"H", z: !b0i, x: !b8i, valid$: !validity_bit>
 !S = !p4hir.struct<"S", z: !b0i, x: !b8i>
 !arr_2xb0i = !p4hir.array<2x!b0i>
 #int0_b0i = #p4hir.int<0> : !b0i

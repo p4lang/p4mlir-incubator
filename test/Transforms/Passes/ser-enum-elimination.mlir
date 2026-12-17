@@ -24,8 +24,8 @@
 
 !validity_bit = !p4hir.validity.bit
 #valid = #p4hir<validity.bit valid> : !validity_bit
-!H = !p4hir.header<"H", x: !b32i, suits: !Suits, __valid: !validity_bit>
-!H2 = !p4hir.header<"H2", x: !b32i, nested: !T, __valid: !validity_bit>
+!H = !p4hir.header<"H", x: !b32i, suits: !Suits, valid$: !validity_bit>
+!H2 = !p4hir.header<"H2", x: !b32i, nested: !T, valid$: !validity_bit>
 
 !A = !p4hir.array<2 x !T>
 

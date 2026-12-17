@@ -8,8 +8,8 @@
 !b16i = !p4hir.bit<16>
 !b32i = !p4hir.bit<32>
 !validity_bit = !p4hir.validity.bit
-!header_one = !p4hir.header<"header_one", type: !b8i, data: !b8i, __valid: !validity_bit>
-!header_two = !p4hir.header<"header_two", type: !b8i, data: !b16i, __valid: !validity_bit>
+!header_one = !p4hir.header<"header_one", type: !b8i, data: !b8i, valid$: !validity_bit>
+!header_two = !p4hir.header<"header_two", type: !b8i, data: !b16i, valid$: !validity_bit>
 !hs_2ht = !p4hir.header_stack<2x!header_two>
 !hu = !p4hir.header_union<"hu", h1: !header_one, h2: !header_two>
 !struct_int = !p4hir.struct<"headers_int", t5: !hu>
@@ -31,7 +31,7 @@ module {
       // CHECK: %[[H2:.*]] = p4hir.struct_extract %[[T5]]["h2"] : !hu
       // CHECK: p4corelib.emit %[[H2]] : !header_two to %arg0 : !p4corelib.packet_out
       // CHECK: %[[T4:.*]] = p4hir.struct_extract %arg1["t4"] : !headers_t
-      // CHECK: %[[HSD:.*]] = p4hir.struct_extract %[[T4]]["data"] : !hs_2xheader_two
+      // CHECK: %[[HSD:.*]] = p4hir.struct_extract %[[T4]]["data$"] : !hs_2xheader_two
       // CHECK: %[[AR2:.*]] = p4hir.array_get %[[HSD]][%[[C0]]] : !arr_2xheader_two, !b32i
       // CHECK: p4corelib.emit %[[AR2]] : !header_two to %arg0 : !p4corelib.packet_out
       // CHECK: %[[AR3:.*]] = p4hir.array_get %[[HSD]][%[[C1]]] : !arr_2xheader_two, !b32i

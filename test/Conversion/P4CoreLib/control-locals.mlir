@@ -15,7 +15,7 @@
 #in = #p4hir<dir in>
 #out = #p4hir<dir out>
 #undir = #p4hir<dir undir>
-!ethernet_t = !p4hir.header<"ethernet_t", dst_addr: !b48i, src_addr: !b48i, ether_type: !b16i, __valid: !validity_bit>
+!ethernet_t = !p4hir.header<"ethernet_t", dst_addr: !b48i, src_addr: !b48i, ether_type: !b16i, valid$: !validity_bit>
 !headers_t = !p4hir.struct<"headers_t", u0_ethernet: !ethernet_t>
 module @p4_main {
   p4hir.extern @packet_in annotations {corelib} {

@@ -15,7 +15,7 @@
 #range = #p4hir.match_kind<"range">
 #ternary = #p4hir.match_kind<"ternary">
 !Meta_t = !p4hir.struct<"Meta_t", egress_spec: !b9i>
-!hdr = !p4hir.header<"hdr", e: !b8i, t: !b16i, l: !b8i, r: !b8i, v: !b8i, __valid: !validity_bit>
+!hdr = !p4hir.header<"hdr", e: !b8i, t: !b16i, l: !b8i, r: !b8i, v: !b8i, valid$: !validity_bit>
 !t_exact = !p4hir.struct<"t_exact", hit: !p4hir.bool, miss: !p4hir.bool, action_run: !anon>
 !t_lpm = !p4hir.struct<"t_lpm", hit: !p4hir.bool, miss: !p4hir.bool, action_run: !anon>
 !t_range = !p4hir.struct<"t_range", hit: !p4hir.bool, miss: !p4hir.bool, action_run: !anon>

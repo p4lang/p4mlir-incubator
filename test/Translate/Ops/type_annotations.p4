@@ -11,7 +11,7 @@
 @p4runtime_translation("p4.org/psa/v1/PortId_32_t", 32)
 type bit<9> PortId_32_t;
 
-// CHECK-DAG: !packet_in_header_t = !p4hir.header<"packet_in_header_t" {controller_header = ["packet_in"]}, ingress_port: !PortId_32_t {id = ["1"]}, target_egress_port: !PortId_32_t {id = ["2"]}, __valid: !validity_bit>
+// CHECK-DAG: !packet_in_header_t = !p4hir.header<"packet_in_header_t" {controller_header = ["packet_in"]}, ingress_port: !PortId_32_t {id = ["1"]}, target_egress_port: !PortId_32_t {id = ["2"]}, valid$: !validity_bit>
 @controller_header("packet_in") header packet_in_header_t {
     @id(1)
     PortId_32_t ingress_port;
