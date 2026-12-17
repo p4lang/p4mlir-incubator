@@ -9,6 +9,7 @@
 // order to propagate pragma further on
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 
+#include <functional>
 #include <memory>
 
 #include "mlir/Pass/Pass.h"
@@ -16,6 +17,23 @@
 #include "p4mlir/Dialect/P4HIR/P4HIR_Ops.h"
 
 namespace P4::P4MLIR {
+
+class InlinerConfig {
+ public:
+    using CloneCallbackSigTy = void(mlir::Operation *orig, mlir::Operation *clone,
+                                    P4HIR::InstantiateOp instOp);
+    using CloneCallbackTy = std::function<CloneCallbackSigTy>;
+
+    InlinerConfig() = default;
+
+    const CloneCallbackTy &getCloneCallback() const { return cloneCallback; }
+
+    void setCloneCallback(CloneCallbackTy callback) { cloneCallback = std::move(callback); }
+
+ private:
+    CloneCallbackTy cloneCallback = [](mlir::Operation *, mlir::Operation *, P4HIR::InstantiateOp) {
+    };
+};
 
 //===----------------------------------------------------------------------===//
 // Passes
@@ -46,7 +64,9 @@ std::unique_ptr<mlir::Pass> createEnumEliminationPass();
 std::unique_ptr<mlir::Pass> createRemoveSoftCFPass();
 std::unique_ptr<mlir::Pass> createCopyInCopyOutEliminationPass();
 std::unique_ptr<mlir::Pass> createInlineParsersPass();
+std::unique_ptr<mlir::Pass> createInlineParsersPass(InlinerConfig config);
 std::unique_ptr<mlir::Pass> createInlineControlsPass();
+std::unique_ptr<mlir::Pass> createInlineControlsPass(InlinerConfig config);
 std::unique_ptr<mlir::Pass> createExpandEmitPass();
 std::unique_ptr<mlir::Pass> createExpandSliceReadAssignPass();
 std::unique_ptr<mlir::Pass> createSymbolDCEPass();
