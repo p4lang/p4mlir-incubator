@@ -31,7 +31,7 @@ module {
       // CHECK: %[[H2:.*]] = p4hir.struct_extract %[[T5]]["h2"] : !hu
       // CHECK: p4corelib.emit %[[H2]] : !header_two to %arg0 : !p4corelib.packet_out
       // CHECK: %[[T4:.*]] = p4hir.struct_extract %arg1["t4"] : !headers_t
-      // CHECK: %[[HSD:.*]] = p4hir.struct_extract %[[T4]]["data"] : !hs_2xheader_two
+      // CHECK: %[[HSD:.*]] = p4hir.struct_extract %[[T4]]["data$"] : !hs_2xheader_two
       // CHECK: %[[AR2:.*]] = p4hir.array_get %[[HSD]][%[[C0]]] : !arr_2xheader_two, !b32i
       // CHECK: p4corelib.emit %[[AR2]] : !header_two to %arg0 : !p4corelib.packet_out
       // CHECK: %[[AR3:.*]] = p4hir.array_get %[[HSD]][%[[C1]]] : !arr_2xheader_two, !b32i

@@ -549,7 +549,7 @@ def HeaderStackType : StructLikeType<"HeaderStack", "header_stack"> {
     The valid elements of a header stack need not be contiguous.
     !p4hir.header_stack<n x hdr, nextIndex$ : !p4hir.bit<32>>
 
-    We model header stack as an struct containing "data" field of array
+    We model header stack as an struct containing "data$" field of array
     type and a field "nextIndex$" of type !p4hir.bit<32> that is used
     to represent next valid index.
   }];
@@ -561,7 +561,7 @@ def HeaderStackType : StructLikeType<"HeaderStack", "header_stack"> {
   ];
 
   let extraClassDeclaration = commonClassDeclaration # [{
-    static constexpr llvm::StringRef dataFieldName = "data";
+    static constexpr llvm::StringRef dataFieldName = "data$";
     static constexpr llvm::StringRef nextIndexFieldName = "nextIndex$";
 
     ArrayType getDataType() const;

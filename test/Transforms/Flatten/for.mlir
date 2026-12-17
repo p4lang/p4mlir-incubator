@@ -147,7 +147,7 @@ module {
     p4hir.assign %c0, %sum : <!b32i>
     %val = p4hir.read %stack : <!hs>
 
-    // CHECK:      %[[DATA:.*]] = p4hir.struct_extract %{{.*}}["data"] : !hs_4xh
+    // CHECK:      %[[DATA:.*]] = p4hir.struct_extract %{{.*}}["data$"] : !hs_4xh
     // CHECK:      %[[LO:.*]] = p4hir.const #int0_b2i
     // CHECK:      %[[HI:.*]] = p4hir.const #[[INT3_B2]]
     // CHECK:      p4hir.br ^[[BODY:.*]](%[[LO]] : !b2i)
