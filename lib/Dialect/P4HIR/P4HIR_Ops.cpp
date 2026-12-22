@@ -1140,13 +1140,16 @@ void P4HIR::ScopeOp::getSuccessorRegions(mlir::RegionBranchPoint point,
                                          SmallVectorImpl<RegionSuccessor> &regions) {
     // The only region always branches back to the parent operation.
     if (!point.isParent()) {
-        // TODO: switch to RegionSuccessor::parent() once
-        // https://github.com/llvm/llvm-project/pull/175815 is in third-party
-        regions.push_back(RegionSuccessor(getOperation(), getODSResults(0)));
+        regions.push_back(RegionSuccessor(getOperation()));
         return;
     }
 
     regions.push_back(RegionSuccessor(&getScopeRegion()));
+}
+
+mlir::ValueRange P4HIR::ScopeOp::getSuccessorInputs(RegionSuccessor successor) {
+    return successor.isOperation() ? mlir::ValueRange(getOperation()->getResults())
+                                   : mlir::ValueRange();
 }
 
 void P4HIR::ScopeOp::build(OpBuilder &builder, OperationState &result,
@@ -1367,9 +1370,7 @@ void P4HIR::IfOp::getSuccessorRegions(mlir::RegionBranchPoint point,
                                       SmallVectorImpl<RegionSuccessor> &regions) {
     // The `then` and the `else` region branch back to the parent operation.
     if (!point.isParent()) {
-        // TODO: switch to RegionSuccessor::parent() once
-        // https://github.com/llvm/llvm-project/pull/175815 is in third-party
-        regions.push_back(RegionSuccessor(getOperation(), getResults()));
+        regions.push_back(RegionSuccessor(getOperation()));
         return;
     }
 
@@ -1378,11 +1379,14 @@ void P4HIR::IfOp::getSuccessorRegions(mlir::RegionBranchPoint point,
     // Don't consider the else region if it is empty.
     Region *elseRegion = &this->getElseRegion();
     if (elseRegion->empty())
-        // TODO: switch to RegionSuccessor::parent() once
-        // https://github.com/llvm/llvm-project/pull/175815 is in third-party
-        regions.push_back(RegionSuccessor(getOperation(), getResults()));
+        regions.push_back(RegionSuccessor(getOperation()));
     else
         regions.push_back(RegionSuccessor(elseRegion));
+}
+
+mlir::ValueRange P4HIR::IfOp::getSuccessorInputs(RegionSuccessor successor) {
+    return successor.isOperation() ? mlir::ValueRange(getOperation()->getResults())
+                                   : mlir::ValueRange();
 }
 
 mlir::LogicalResult P4HIR::IfOp::inferReturnTypes(
@@ -1430,7 +1434,8 @@ void P4HIR::IfOp::build(OpBuilder &builder, OperationState &result, Value cond, 
     mlir::MLIRContext *ctx = builder.getContext();
     auto attrDict = mlir::DictionaryAttr::get(ctx, result.attributes);
     if (succeeded(inferReturnTypes(ctx, std::nullopt, result.operands, attrDict,
-                                   /*properties=*/nullptr, result.regions, inferredReturnTypes))) {
+                                   /*properties=*/mlir::PropertyRef{}, result.regions,
+                                   inferredReturnTypes))) {
         result.addTypes(inferredReturnTypes);
     }
 }
@@ -3950,9 +3955,7 @@ void P4HIR::TableEntryOp::build(
 void P4HIR::CaseOp::getSuccessorRegions(mlir::RegionBranchPoint point,
                                         SmallVectorImpl<RegionSuccessor> &regions) {
     if (!point.isParent()) {
-        // TODO: switch to RegionSuccessor::parent() once
-        // https://github.com/llvm/llvm-project/pull/175815 is in third-party
-        regions.push_back(RegionSuccessor(getOperation(), getOperation()->getResults()));
+        regions.push_back(RegionSuccessor(getOperation()));
         return;
     }
 
@@ -4006,9 +4009,7 @@ void P4HIR::SwitchOp::getSuccessorRegions(mlir::RegionBranchPoint point,
     // If any index all the underlying regions branch back to the parent
     // operation.
     if (!point.isParent()) {
-        // TODO: switch to RegionSuccessor::parent() once
-        // https://github.com/llvm/llvm-project/pull/175815 is in third-party
-        regions.push_back(RegionSuccessor(getOperation(), getOperation()->getResults()));
+        regions.push_back(RegionSuccessor(getOperation()));
         return;
     }
 
@@ -4130,9 +4131,7 @@ void P4HIR::ForOp::getSuccessorRegions(mlir::RegionBranchPoint point,
     // - Or exit the loop if false
     if (from == &getCondRegion()) {
         regions.push_back(RegionSuccessor(&getBodyRegion()));
-        // TODO: switch to RegionSuccessor::parent() once
-        // https://github.com/llvm/llvm-project/pull/175815 is in third-party
-        regions.push_back(RegionSuccessor(getOperation(), getOperation()->getResults()));
+        regions.push_back(RegionSuccessor(getOperation()));
         return;
     }
 
@@ -4276,9 +4275,7 @@ void P4HIR::ForInOp::print(mlir::OpAsmPrinter &printer) {
 void P4HIR::ForInOp::getSuccessorRegions(mlir::RegionBranchPoint point,
                                          SmallVectorImpl<RegionSuccessor> &regions) {
     regions.push_back(RegionSuccessor(&getBodyRegion()));
-    // TODO: switch to RegionSuccessor::parent() once
-    // https://github.com/llvm/llvm-project/pull/175815 is in third-party
-    regions.push_back(RegionSuccessor(getOperation(), getOperation()->getResults()));
+    regions.push_back(RegionSuccessor(getOperation()));
 }
 
 llvm::SmallVector<Region *> P4HIR::ForInOp::getLoopRegions() { return {&getBodyRegion()}; }
@@ -4290,7 +4287,7 @@ llvm::SmallVector<Region *> P4HIR::ForInOp::getLoopRegions() { return {&getBodyR
 mlir::MutableOperandRange P4HIR::ConditionOp::getMutableSuccessorOperands(
     RegionSuccessor successor) {
     auto parent = mlir::cast<P4HIR::ForOp>(getOperation()->getParentOp());
-    assert((successor.isParent() || (successor.getSuccessor() == &parent.getBodyRegion())) &&
+    assert((successor.isOperation() || (successor.getSuccessor() == &parent.getBodyRegion())) &&
            "condition op can only exit the loop or branch to the body region");
 
     // No values are yielded to the successor region

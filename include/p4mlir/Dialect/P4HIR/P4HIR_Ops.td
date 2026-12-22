@@ -102,7 +102,7 @@ def VariableOp : P4HIR_Op<"variable", [
                  DeclareOpInterfaceMethods<DestructurableAllocationOpInterface>]> {
   let summary = "Defines a scope-local variable";
   let description = [{
-    The `p4hir.alloca` operation defines a scope-local variable.
+    The `p4hir.variable` operation defines a scope-local variable.
 
     The presence `init` attribute indicates that the local variable represented
     by this alloca was originally initialized in P4 source code. In such
@@ -126,7 +126,7 @@ def VariableOp : P4HIR_Op<"variable", [
                       [MemAlloc<AutomaticAllocationScopeResource>]>:$ref);
 
   let assemblyFormat = [{
-    ` ` `[` $name
+    ` ` `[` ($name^)?
        (`,` `init` $init^)?
     `]`
     (`annotations` $annotations^)?
@@ -655,7 +655,7 @@ def CmpOp : P4HIR_Op<"cmp",
 }
 
 def ScopeOp : P4HIR_Op<"scope", [
-       DeclareOpInterfaceMethods<RegionBranchOpInterface>,
+       DeclareOpInterfaceMethods<RegionBranchOpInterface, ["getSuccessorInputs"]>,
        RecursivelySpeculatable,
        RecursiveMemoryEffects, AutomaticAllocationScope,
        NoRegionArguments, Annotated]> {
@@ -783,7 +783,7 @@ def YieldOp : P4HIR_Op<"yield", [ReturnLike, Terminator, NoMemoryEffect,
 }
 
 def IfOp : P4HIR_Op<"if",
-      [DeclareOpInterfaceMethods<RegionBranchOpInterface>,
+      [DeclareOpInterfaceMethods<RegionBranchOpInterface, ["getSuccessorInputs"]>,
        InferTypeOpAdaptor, SingleBlockImplicitTerminator<"P4HIR::YieldOp">,
        RecursiveMemoryEffects, RecursivelySpeculatable,
        AutomaticAllocationScope, NoRegionArguments]> {
@@ -2083,7 +2083,8 @@ def ForInOp : P4HIR_Op<"foreach",
 
 def ConditionOp : P4HIR_Op<"condition",
         [HasParent<"ForOp">,
-         DeclareOpInterfaceMethods<RegionBranchTerminatorOpInterface>,
+         DeclareOpInterfaceMethods<RegionBranchTerminatorOpInterface,
+           ["getMutableSuccessorOperands"]>,
          Pure,
          Terminator,
         ]> {
