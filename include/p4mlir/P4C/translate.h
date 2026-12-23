@@ -72,6 +72,11 @@ class P4HIRConverter : public P4::Inspector, public P4::ResolutionContext {
     llvm::DenseMap<std::variant<P4HIR::FuncOp, P4HIR::PackageOp>, P4Overload> p4Overloads;
 
     bool defaultInitialize = false;
+    // State that rejects with error.NoMatch for selects without a default case in the parser
+    // being converted, created after its states if any select needs it.
+    mlir::SymbolRefAttr noMatchState;
+    P4HIR::ErrorCodeAttr noMatchError;
+    bool noMatchUsed = false;
     bool physicalLocs = true;
 
     mlir::TypedAttr resolveConstant(const P4::IR::CompileTimeValue *ctv);
