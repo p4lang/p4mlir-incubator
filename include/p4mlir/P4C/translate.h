@@ -73,6 +73,12 @@ class P4HIRConverter : public P4::Inspector, public P4::ResolutionContext {
 
     bool defaultInitialize = false;
     bool physicalLocs = true;
+    // The full P4C frontend moves initializers away from their declarations.
+    bool explicitHeaderResets = false;
+    llvm::DenseMap<mlir::Type, bool> headerTypes;
+
+    mlir::Value buildResetValue(mlir::Location loc, mlir::Type type);
+    void emitHeaderReset(mlir::Location loc, mlir::Value ref);
 
     mlir::TypedAttr resolveConstant(const P4::IR::CompileTimeValue *ctv);
     mlir::Value resolveReference(const P4::IR::Node *node, bool unchecked = false);
@@ -430,6 +436,8 @@ class P4HIRConverter : public P4::Inspector, public P4::ResolutionContext {
     mlir::Value emitCmp(const P4::IR::Operation_Relation *relop, P4HIR::CmpOpKind kind);
 
  private:
+    void bindParameters(const P4::IR::ParameterList *params, mlir::Region &body);
+    bool containsHeader(mlir::Type type);
     mlir::Value emitValidityConstant(mlir::Location loc, P4HIR::ValidityBit validityConstValue);
     void emitHeaderValidityBitAssignOp(mlir::Location loc, mlir::Value header,
                                        P4HIR::ValidityBit validityConstValue);

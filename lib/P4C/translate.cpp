@@ -895,25 +895,20 @@ bool P4HIRConverter::preorder(const P4::IR::Declaration_Variable *decl) {
 
     auto type = getOrCreateType(decl);
 
-    visit(decl->initializer);
+    const auto *init = decl->initializer;
+    bool invalid = init && (init->is<P4::IR::InvalidHeader>() ||
+                            init->is<P4::IR::InvalidHeaderUnion>());
+    if (init && !invalid) visit(init);
 
     // TODO: Choose better insertion point for alloca (entry BB or so)
     auto var = P4HIR::VariableOp::create(builder, getLoc(decl), type, decl->name.string_view(),
                                          annotations);
 
-    if (const auto *init = decl->initializer) {
-        var.setInit(true);
-        auto loc = getLoc(init);
-        if (init->is<P4::IR::InvalidHeader>()) {
-            // Handle special case of InvalidHeader initializer, we'd want to
-            // initialize validity bit only, not the whole header
-            emitHeaderValidityBitAssignOp(loc, var, P4HIR::ValidityBit::Invalid);
-        } else if (init->is<P4::IR::InvalidHeaderUnion>()) {
-            emitSetInvalidForAllHeaders(loc, var);
-        } else {
-            auto objType = llvm::cast<P4HIR::ReferenceType>(type).getObjectType();
-            P4HIR::AssignOp::create(builder, loc, getValue(decl->initializer, objType), var);
-        }
+    if (init) var.setInit(true);
+    if (init && !invalid) {
+        P4HIR::AssignOp::create(builder, getLoc(init), getValue(init, getObjectType(var)), var);
+    } else if (invalid || !explicitHeaderResets) {
+        emitHeaderReset(invalid ? getLoc(init) : var.getLoc(), var);
     }
 
     setValue(decl, var);
@@ -1047,6 +1042,83 @@ CONVERT_CMP(Grt, Gt)
 CONVERT_CMP(Geq, Ge)
 
 #undef CONVERT_CMP
+
+bool P4HIRConverter::containsHeader(mlir::Type type) {
+    if (mlir::isa<P4HIR::HeaderType, P4HIR::HeaderUnionType, P4HIR::HeaderStackType>(type))
+        return true;
+    if (!mlir::isa<P4HIR::StructType, mlir::TupleType, P4HIR::ArrayType>(type)) return false;
+
+    auto it = headerTypes.find(type);
+    if (it != headerTypes.end()) return it->second;
+
+    bool result;
+    if (auto str = mlir::dyn_cast<P4HIR::StructType>(type))
+        result = llvm::any_of(str.getFields(),
+                              [&](auto field) { return containsHeader(field.getType()); });
+    else if (auto tuple = mlir::dyn_cast<mlir::TupleType>(type))
+        result = llvm::any_of(tuple.getTypes(), [&](auto field) { return containsHeader(field); });
+    else
+        result = containsHeader(mlir::cast<P4HIR::ArrayType>(type).getElementType());
+
+    headerTypes.try_emplace(type, result);
+    return result;
+}
+
+// Tuples have no element references, so construct their initial value without reading storage.
+mlir::Value P4HIRConverter::buildResetValue(mlir::Location loc, mlir::Type type) {
+    if (mlir::isa<P4HIR::ValidBitType>(type))
+        return emitValidityConstant(loc, P4HIR::ValidityBit::Invalid);
+    if (!containsHeader(type)) return P4HIR::UninitializedOp::create(builder, loc, type);
+    if (auto tuple = mlir::dyn_cast<mlir::TupleType>(type)) {
+        auto elements = llvm::map_to_vector(
+            tuple.getTypes(), [&](mlir::Type element) { return buildResetValue(loc, element); });
+        return P4HIR::TupleOp::create(builder, loc, type, elements);
+    }
+    if (auto str = mlir::dyn_cast<P4HIR::StructLikeTypeInterface>(type)) {
+        auto fields = llvm::map_to_vector(str.getFields(), [&](auto field) -> mlir::Value {
+            if (mlir::isa<P4HIR::HeaderStackType>(type) &&
+                field.getName() == P4HIR::HeaderStackType::nextIndexFieldName)
+                return getUIntConstant(loc, 0, 32);
+            return buildResetValue(loc, field.getType());
+        });
+        return P4HIR::StructOp::create(builder, loc, type, fields);
+    }
+    auto array = mlir::cast<P4HIR::ArrayType>(type);
+    auto element = buildResetValue(loc, array.getElementType());
+    return P4HIR::ArrayOp::create(builder, loc, type,
+                                  llvm::SmallVector<mlir::Value>(array.getSize(), element));
+}
+
+void P4HIRConverter::emitHeaderReset(mlir::Location loc, mlir::Value ref) {
+    auto type = getObjectType(ref);
+    if (mlir::isa<P4HIR::HeaderType>(type)) {
+        emitHeaderValidityBitAssignOp(loc, ref, P4HIR::ValidityBit::Invalid);
+    } else if (mlir::isa<P4HIR::HeaderUnionType>(type)) {
+        emitSetInvalidForAllHeaders(loc, ref);
+    } else if (auto str = mlir::dyn_cast<P4HIR::StructType>(type)) {
+        for (auto field : str.getFields()) {
+            if (!containsHeader(field.getType())) continue;
+            auto fieldRef = P4HIR::StructFieldRefOp::create(builder, loc, ref, field);
+            emitHeaderReset(loc, fieldRef);
+        }
+    } else if (mlir::isa<P4HIR::HeaderStackType>(type)) {
+        auto data = P4HIR::StructFieldRefOp::create(builder, loc, ref,
+                                                    P4HIR::HeaderStackType::dataFieldName);
+        emitHeaderReset(loc, data);
+        auto nextIndex = P4HIR::StructFieldRefOp::create(
+            builder, loc, ref, P4HIR::HeaderStackType::nextIndexFieldName);
+        P4HIR::AssignOp::create(builder, loc, getUIntConstant(loc, 0, 32), nextIndex);
+    } else if (auto array = mlir::dyn_cast<P4HIR::ArrayType>(type)) {
+        if (!containsHeader(array.getElementType())) return;
+        for (size_t i = 0; i < array.getSize(); ++i) {
+            auto index = getUIntConstant(loc, i, 32);
+            auto element = P4HIR::ArrayElementRefOp::create(builder, loc, ref, index);
+            emitHeaderReset(loc, element);
+        }
+    } else if (mlir::isa<mlir::TupleType>(type) && containsHeader(type)) {
+        P4HIR::AssignOp::create(builder, loc, buildResetValue(loc, type), ref);
+    }
+}
 
 mlir::Value P4HIRConverter::emitValidityConstant(mlir::Location loc,
                                                  P4HIR::ValidityBit validityConstValue) {
@@ -1395,6 +1467,17 @@ llvm::SmallVector<mlir::DictionaryAttr, 4> P4HIRConverter::convertParamAttribute
     return paramsAttrs;
 }
 
+void P4HIRConverter::bindParameters(const P4::IR::ParameterList *params, mlir::Region &body) {
+    builder.setInsertionPointToStart(&body.front());
+    for (auto [param, arg] : llvm::zip_equal(params->parameters, body.getArguments())) {
+        setValue(param, arg);
+        if (param->direction != P4::IR::Direction::Out) continue;
+        // Function and action bodies carry explicit resets through P4C inlining.
+        if (explicitHeaderResets && mlir::isa<P4HIR::FuncOp>(body.getParentOp())) continue;
+        emitHeaderReset(getLoc(param), arg);
+    }
+}
+
 bool P4HIRConverter::preorder(const P4::IR::Function *f) {
     // Do not convert generic functions, these must be specialized at this point
     if (!f->type->typeParameters->empty()) return false;
@@ -1407,7 +1490,6 @@ bool P4HIRConverter::preorder(const P4::IR::Function *f) {
     auto annotations = convert(f->annotations);
 
     auto funcType = mlir::cast<P4HIR::FuncType>(getOrCreateType(f->type));
-    const auto &params = f->getParameters()->parameters;
 
     auto argAttrs = convertParamAttributes(f->getParameters());
     assert(funcType.getNumInputs() == argAttrs.size() && "invalid parameter conversion");
@@ -1450,18 +1532,14 @@ bool P4HIRConverter::preorder(const P4::IR::Function *f) {
                                       /* isExternal */ false, argAttrs, annotations);
     func.createEntryBlock();
 
-    // Iterate over parameters again binding parameter values to arguments of first BB
     auto &body = func.getBody();
-
-    assert(body.getNumArguments() == params.size() && "invalid parameter conversion");
-    for (auto [param, bodyArg] : llvm::zip(params, body.getArguments())) setValue(param, bodyArg);
 
     // We cannot simply visit each node of the top-level block as
     // ResolutionContext would not be able to resolve declarations there
     // (sic!)
     {
         mlir::OpBuilder::InsertionGuard guard(builder);
-        builder.setInsertionPointToStart(&body.front());
+        bindParameters(f->getParameters(), body);
         visit(f->body);
 
         // Check if body's last block is not terminated.
@@ -1558,7 +1636,6 @@ bool P4HIRConverter::preorder(const P4::IR::P4Action *act) {
 
     // FIXME: Get rid of typeMap: ensure action knows its type
     auto actType = mlir::cast<P4HIR::FuncType>(getOrCreateType(typeMap->getType(act, true)));
-    const auto &params = act->getParameters()->parameters;
 
     auto annotations = convert(act->annotations);
 
@@ -1569,18 +1646,14 @@ bool P4HIRConverter::preorder(const P4::IR::P4Action *act) {
                                              argAttrs, annotations);
     setSymbol(act, action);
 
-    // Iterate over parameters again binding parameter values to arguments of first BB
     auto &body = action.getBody();
-
-    assert(body.getNumArguments() == params.size() && "invalid parameter conversion");
-    for (auto [param, bodyArg] : llvm::zip(params, body.getArguments())) setValue(param, bodyArg);
 
     // We cannot simply visit each node of the top-level block as
     // ResolutionContext would not be able to resolve declarations there
     // (sic!)
     {
         mlir::OpBuilder::InsertionGuard guard(builder);
-        builder.setInsertionPointToStart(&body.front());
+        bindParameters(act->getParameters(), body);
 
         if (control) {
             // Actions could refer to control's constructor arguments. Materialize them as
@@ -1800,6 +1873,10 @@ bool P4HIRConverter::preorder(const P4::IR::MethodCallExpression *mce) {
                             copyIn.setInit(true);
                             P4HIR::AssignOp::create(b, loc, P4HIR::ReadOp::create(b, loc, ref),
                                                     copyIn);
+                        } else if (instance->is<P4::ExternFunction>() ||
+                                   instance->is<P4::ExternMethod>()) {
+                            // Externs have no translated body to reset their out parameters.
+                            emitHeaderReset(loc, copyIn);
                         }
                         argVal = copyIn;
                     }
@@ -2349,14 +2426,7 @@ bool P4HIRConverter::preorder(const P4::IR::P4Parser *parser) {
     auto parserSymbol = mlir::SymbolRefAttr::get(parserOp);
 
     mlir::OpBuilder::InsertionGuard guard(builder);
-    builder.setInsertionPointToStart(&parserOp.getBody().front());
-
-    // Iterate over parameters again binding parameter values to arguments of first BB
-    auto &body = parserOp.getBody();
-    const auto &params = parser->getApplyParameters()->parameters;
-
-    assert(body.getNumArguments() == params.size() && "invalid parameter conversion");
-    for (auto [param, bodyArg] : llvm::zip(params, body.getArguments())) setValue(param, bodyArg);
+    bindParameters(parser->getApplyParameters(), parserOp.getBody());
 
     // Constructor arguments are special: they are compile-time constants,
     // create placeholders for them
@@ -2761,14 +2831,9 @@ bool P4HIRConverter::preorder(const P4::IR::P4Control *control) {
     controlOp.createEntryBlock();
 
     mlir::OpBuilder::InsertionGuard guard(builder);
-    builder.setInsertionPointToStart(&controlOp.getBody().front());
-
-    // Iterate over parameters again binding parameter values to arguments of first BB
     auto &body = controlOp.getBody();
     const auto &params = control->getApplyParameters()->parameters;
-
-    assert(body.getNumArguments() == params.size() && "invalid parameter conversion");
-    for (auto [param, bodyArg] : llvm::zip(params, body.getArguments())) setValue(param, bodyArg);
+    bindParameters(control->getApplyParameters(), body);
 
     // Constructor arguments are special: they are compile-time constants,
     // create placeholders for them
@@ -3181,25 +3246,8 @@ mlir::OwningOpRef<mlir::ModuleOp> P4::P4MLIR::toMLIR(mlir::MLIRContext &context,
                                                      const P4::IR::P4Program *program,
                                                      P4::TypeMap *typeMap) {
     mlir::OpBuilder builder(&context);
-    P4HIRConverter conv(builder, typeMap, true);
-
-    auto moduleOp = mlir::ModuleOp::create(conv.getLoc(program), "p4_main");
-    conv.setModule(moduleOp);
-
-    if (auto sourceInfo = program->getSourceInfo(); sourceInfo.isValid())
-        moduleOp.setSymName(sourceInfo.getSourceFile().string_view());
-    program->apply(conv);
-
-    if (!program || P4::errorCount() > 0) return nullptr;
-
-    if (failed(mlir::verify(moduleOp))) {
-        // Dump for debugging purposes
-        moduleOp->print(llvm::outs());
-        moduleOp.emitError("module verification error");
-        return nullptr;
-    }
-
-    return moduleOp;
+    P4HIRConverter conv(builder, typeMap, /*defaultInitialize=*/true);
+    return toMLIR(conv, program);
 }
 
 mlir::OwningOpRef<mlir::ModuleOp> P4::P4MLIR::toMLIR(P4HIRConverter &conv,

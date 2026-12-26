@@ -18,6 +18,16 @@ parser p() {
     state start {
         // CHECK: %[[stack:.*]] = p4hir.variable ["stack"] : <!hs_4xh>
         h[4] stack;
+        // CHECK: %[[DATA:.*]] = p4hir.struct_field_ref %[[stack]]["data"]
+        // CHECK: %[[ZERO:.*]] = p4hir.const #int0_b32i
+        // CHECK: %[[FIRST:.*]] = p4hir.array_element_ref %[[DATA]][%[[ZERO]]]
+        // CHECK: %[[INVALID:.*]] = p4hir.const #invalid
+        // CHECK: %[[BIT:.*]] = p4hir.struct_field_ref %[[FIRST]]["__valid"]
+        // CHECK: p4hir.assign %[[INVALID]], %[[BIT]]
+        // CHECK-COUNT-3: p4hir.const #invalid
+        // CHECK: %[[NEXT:.*]] = p4hir.struct_field_ref %[[stack]]["nextIndex"]
+        // CHECK: %[[INIT:.*]] = p4hir.const #int0_b32i
+        // CHECK: p4hir.assign %[[INIT]], %[[NEXT]]
 
         // CHECK: %[[data_field_ref:.*]] = p4hir.struct_field_ref %[[stack]]["data"] : <!hs_4xh>
         // CHECK: %[[elt_ref:.*]] = p4hir.array_element_ref %[[data_field_ref]][%{{.*}}] : !p4hir.ref<!arr_4xh>, !b32i
@@ -48,6 +58,11 @@ control c() {
     apply {
         h[4] stack;
         hu[2] hustack;
+        // CHECK: %[[UNIONS:.*]] = p4hir.variable ["hustack"]
+        // CHECK-COUNT-4: p4hir.const #invalid
+        // CHECK: %[[INDEX:.*]] = p4hir.struct_field_ref %[[UNIONS]]["nextIndex"]
+        // CHECK: %[[ZERO:.*]] = p4hir.const #int0_b32i
+        // CHECK: p4hir.assign %[[ZERO]], %[[INDEX]]
         stack[3].setValid();
         h b = stack[3];
         hustack[1].h1 = hustack[0].h1;

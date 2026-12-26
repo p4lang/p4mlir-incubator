@@ -569,24 +569,13 @@ struct ControlOpInlineHelper : public InstantiateOpInlineHelper<P4HIR::ControlOp
                 callMapper.map(formalArg, actualArg);
             }
 
-            // Clone local variable initialization code.
-            for (mlir::Operation *op : initOps) inlineCloneOp(op, renameCb, callMapper);
-
-            // Initialize cloned p4hir.control_locals from scope-local variables and values.
-            for (auto &[sym, info] : controlLocalMap) {
-                // If we didn't introduce an additional variable, then this local should be
-                // initialized by operations in `initOps`.
-                if (!info.hasNewLocalStorage) continue;
-
+            auto bindLocal = [&](ControlLocalInfo &info) {
                 assert(callMapper.contains(info.origVal) &&
                        "Missing mapping for control local value");
                 info.newVal = callMapper.lookup(info.origVal);
 
                 if (mlir::isa<P4HIR::ReferenceType>(info.newVal.getType())) {
-                    // If the argument is a reference type then we need to copy the new value to the
-                    // underlying storage. `out` arguments are uninitialized on entry, so we must
-                    // not copy them in: that would read the (possibly uninitialized) actual
-                    // argument at the call site.
+                    // An `out` parameter has no incoming value to copy.
                     auto blockArg = mlir::dyn_cast<mlir::BlockArgument>(info.origVal);
                     bool isOutArg = blockArg && blockArg.getOwner() == calleeBlock &&
                                     callee.getArgumentDirection(blockArg.getArgNumber()) ==
@@ -595,35 +584,38 @@ struct ControlOpInlineHelper : public InstantiateOpInlineHelper<P4HIR::ControlOp
                         auto val = P4HIR::ReadOp::create(rewriter, applyOp.getLoc(), info.newVal);
                         P4HIR::AssignOp::create(rewriter, applyOp.getLoc(), val, info.localStorage);
                     }
-                    // And use the underlying storage in the inlined control apply block.
                     callMapper.map(info.origVal, info.localStorage.getResult());
                 } else {
-                    // Otherwise it is a read-only argument. Assign it to the underlying storage so
-                    // it can be accessed by actions. The updated value is already mapped for the
-                    // control apply block.
                     P4HIR::AssignOp::create(rewriter, applyOp.getLoc(), info.newVal,
                                             info.localStorage);
                 }
-            }
+            };
+
+            // Initializers use parameter storage and may themselves define other locals.
+            for (auto &[sym, info] : controlLocalMap)
+                if (info.hasNewLocalStorage && mlir::isa<mlir::BlockArgument>(info.origVal))
+                    bindLocal(info);
+            for (mlir::Operation *op : initOps) inlineCloneOp(op, renameCb, callMapper);
+            for (auto &[sym, info] : controlLocalMap)
+                if (info.hasNewLocalStorage && !mlir::isa<mlir::BlockArgument>(info.origVal))
+                    bindLocal(info);
 
             // Clone callee's control apply block.
             if (!calleeControlApplyRegion->empty())
                 for (mlir::Operation &op : calleeControlApplyRegion->front())
                     inlineCloneOp(&op, renameCb, callMapper);
 
-            // Copy values from p4hir.control_locals back to scope-local variables.
-            for (auto &[sym, info] : controlLocalMap) {
-                // If we didn't introduce an additional variable, then this local should be updated
-                // by callee's control action.
-                if (!info.hasNewLocalStorage) continue;
-
-                if (mlir::isa<P4HIR::ReferenceType>(info.newVal.getType())) {
-                    auto updatedLocalVal =
-                        P4HIR::ReadOp::create(rewriter, applyOp.getLoc(), info.localStorage);
-                    P4HIR::AssignOp::create(rewriter, applyOp.getLoc(), updatedLocalVal,
-                                            info.newVal);
-                }
-            }
+            // A derived reference may point inside a promoted argument. Flush it
+            // before copying the enclosing argument back to the caller.
+            auto copyBack = [&](ControlLocalInfo &info) {
+                if (!info.hasNewLocalStorage || info.promoted) return;
+                auto value = P4HIR::ReadOp::create(rewriter, applyOp.getLoc(), info.localStorage);
+                P4HIR::AssignOp::create(rewriter, applyOp.getLoc(), value, info.newVal);
+            };
+            for (auto &[sym, info] : controlLocalMap)
+                if (!mlir::isa<mlir::BlockArgument>(info.origVal)) copyBack(info);
+            for (auto &[sym, info] : controlLocalMap)
+                if (mlir::isa<mlir::BlockArgument>(info.origVal)) copyBack(info);
 
             rewriter.eraseOp(applyOp);
         }

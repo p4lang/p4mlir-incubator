@@ -1910,6 +1910,13 @@ void P4HIR::CallOp::getEffects(
         }
     }
 
+    // A nested action can access control storage by symbol, even through another
+    // action. Its explicit operands alone do not bound its memory effects.
+    if (callee.getAction() && callee->getParentOfType<P4HIR::ControlOp>()) {
+        effects.emplace_back(MemoryEffects::Read::get());
+        effects.emplace_back(MemoryEffects::Write::get());
+    }
+
     // Infer the state for function itself
     if (callee.hasAnnotation("pure")) {
         // no effects
