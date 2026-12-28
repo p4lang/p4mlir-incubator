@@ -58,8 +58,6 @@ limitations under the License.
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
-#include "llvm/ADT/DenseSet.h"
-#include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/SourceMgr.h"
 #include "mlir/IR/OperationSupport.h"
 #include "mlir/Pass/PassManager.h"
@@ -85,116 +83,92 @@ void log_dump(const P4::IR::Node *node, const char *head) {
     }
 }
 
-// P4C hoists declarations, specializes generic functions and inlines calls before
-// translation. Carry the reset at its execution point as a typed intrinsic, not
-// as `...`: the latter also initializes every unrelated field of a struct.
-// '$' cannot occur in a P4 source identifier.
-const P4::cstring resetName("$p4mlir_reset");
+/// Adds the header resets P4C misses for locals and `out` parameters of functions and actions.
+class ResetHeaders : public P4::Transform, public P4::ResolutionContext {
+    P4::MinimalNameGenerator nameGen;
+    P4::IR::IndexedVector<P4::IR::StatOrDecl> resets, copies;
 
-class PreserveHeaderResets : public P4::Transform, public P4::ResolutionContext {
-    llvm::DenseSet<const P4::IR::Type *> headerTypes;
-    bool used = false;
-
-    const P4::IR::Expression *reset(const P4::IR::Node *node, const P4::IR::Type *type) {
-        using namespace P4::IR;
-        used = true;
-        return new MethodCallExpression(node->srcInfo, new PathExpression(resetName),
-                                        new Vector<Type>{type}, new Vector<Argument>());
+    const P4::IR::Type *resolveType(const P4::IR::Type *type) {
+        if (P4::errorCount() > 0) return type;
+        if (const auto *name = type->to<P4::IR::Type_Name>())
+            if (const auto *decl = resolvePath(name->path, true))
+                return resolveType(decl->to<P4::IR::Type>());
+        if (const auto *alias = type->to<P4::IR::Type_Typedef>()) return resolveType(alias->type);
+        return type;
     }
 
-    const P4::IR::Node *postorder(P4::IR::P4Program *program) override {
-        if (!used) return program;
-        using namespace P4::IR;
-        auto *params = new TypeParameters({new Type_Var("T")});
-        auto *type = new Type_Method(params, new Type_Name("T"), new ParameterList(), resetName);
-        auto *pure = new Annotation(Annotation::pureAnnotation, {});
-        auto *method = new Method(resetName, type, Vector<Annotation>{pure});
-        program->objects.insert(program->objects.begin(), method);
-        return program;
+    bool isHeader(const P4::IR::Type *type) {
+        type = resolveType(type);
+        return type->is<P4::IR::Type_Header>() || type->is<P4::IR::Type_HeaderUnion>();
     }
 
-    bool containsHeader(const P4::IR::Type *type) {
+    bool mayContainHeader(const P4::IR::Type *type) {
+        type = resolveType(type);
+        if (const auto *array = type->to<P4::IR::Type_Array>())
+            return mayContainHeader(array->elementType);
+        if (const auto *list = type->to<P4::IR::Type_BaseList>())
+            return llvm::any_of(list->components, [&](auto *t) { return mayContainHeader(t); });
+        if (const auto *str = type->to<P4::IR::Type_Struct>())
+            return llvm::any_of(str->fields, [&](auto *f) { return mayContainHeader(f->type); });
+        return isHeader(type) || type->is<P4::IR::Type_Var>() ||
+               type->is<P4::IR::Type_Specialized>();
+    }
+
+    void addResets(const P4::IR::Type *type, const P4::IR::Expression *expr,
+                   const P4::IR::Expression *init) {
         using namespace P4::IR;
-        if (auto name = type->to<Type_Name>()) {
-            auto decl = resolvePath(name->path, true);
-            // A type variable may become a header only after specialization.
-            return decl && (decl->is<Type_Var>() || headerTypes.contains(decl->to<Type>()));
+
+        if (isHeader(type)) {
+            resets.push_back(new AssignmentStatement(expr->srcInfo, expr, new Invalid()));
+        } else if (const auto *str = resolveType(type)->to<Type_Struct>()) {
+            for (const auto *field : str->fields)
+                addResets(field->type, new Member(expr, field->name),
+                          new Member(init, field->name));
+        } else if (mayContainHeader(type)) {
+            // There is no invalid value for these, copy a fresh local instead.
+            copies.push_back(new AssignmentStatement(expr->srcInfo, expr, init));
         }
-        if (auto array = type->to<Type_Array>()) return containsHeader(array->elementType);
-        if (auto tuple = type->to<Type_Tuple>())
-            return llvm::any_of(tuple->components, [&](auto *t) { return containsHeader(t); });
-        if (auto spec = type->to<Type_Specialized>())
-            return containsHeader(spec->baseType) ||
-                   llvm::any_of(*spec->arguments, [&](auto *t) { return containsHeader(t); });
-        return headerTypes.contains(type);
     }
 
-    const P4::IR::Node *postorder(P4::IR::Type_StructLike *type) override {
-        if (type->is<P4::IR::Type_Header>() || type->is<P4::IR::Type_HeaderUnion>() ||
-            llvm::any_of(type->fields, [&](auto *f) { return containsHeader(f->type); }))
-            headerTypes.insert(getOriginal<P4::IR::Type_StructLike>());
-        return type;
-    }
-
-    const P4::IR::Node *postorder(P4::IR::Type_Typedef *type) override {
-        if (containsHeader(type->type)) headerTypes.insert(getOriginal<P4::IR::Type_Typedef>());
-        return type;
+    // Self-referencing types are only diagnosed when resolved from within the type.
+    const P4::IR::Node *postorder(P4::IR::Type_Name *name) override {
+        resolvePath(name->path, true);
+        return name;
     }
 
     const P4::IR::Node *postorder(P4::IR::Declaration_Variable *decl) override {
-        if (!decl->initializer && !getContext()->node->is<P4::IR::ForInStatement>() &&
-            containsHeader(decl->type))
-            decl->initializer = reset(decl, decl->type);
+        if (!decl->initializer && !getParent<P4::IR::ForInStatement>() && isHeader(decl->type))
+            decl->initializer = new P4::IR::Invalid();
         return decl;
     }
 
     const P4::IR::Node *postorder(P4::IR::BlockStatement *body) override {
-        const auto *parent = getContext()->node;
-        const auto *function = parent->to<P4::IR::IFunctional>();
-        if (!function) return body;
-        for (auto *param : function->getParameters()->parameters) {
-            if (param->direction != P4::IR::Direction::Out || !containsHeader(param->type))
-                continue;
-            auto *assign = new P4::IR::AssignmentStatement(
-                param->srcInfo, new P4::IR::PathExpression(param->name), reset(param, param->type));
-            body->components.insert(body->components.begin(), assign);
-        }
-        return body;
-    }
-};
+        using namespace P4::IR;
 
-class FrontEndConverter : public P4::P4MLIR::P4HIRConverter {
-    static bool isReset(const P4::IR::Expression *expr) {
-        auto *call = expr->to<P4::IR::MethodCallExpression>();
-        auto *path = call ? call->method->to<P4::IR::PathExpression>() : nullptr;
-        return path && path->path->name == resetName;
+        const auto *callable = getContext()->node->to<IFunctional>();
+        if (!callable) return body;
+
+        resets.clear();
+        for (const auto *param : callable->getParameters()->parameters) {
+            if (param->direction != Direction::Out) continue;
+
+            copies.clear();
+            ID init(nameGen.newName(param->name + "_init"));
+            addResets(param->type, new PathExpression(param->name), new PathExpression(init));
+            if (copies.empty()) continue;
+
+            copies.insert(copies.begin(), new Declaration_Variable(init, param->type));
+            Vector<Annotation> noWarn{new Annotation(Annotation::noWarnAnnotation,
+                                                     {new StringLiteral("uninitialized-use")})};
+            resets.push_back(new BlockStatement(param->srcInfo, noWarn, copies));
+        }
+        resets.append(body->components);
+        body->components = resets;
+        return body;
     }
 
  public:
-    FrontEndConverter(mlir::OpBuilder &builder, P4::TypeMap *typeMap)
-        : P4HIRConverter(builder, typeMap, /*defaultInitialize=*/true) {
-        explicitHeaderResets = true;
-    }
-
-    using P4HIRConverter::preorder;
-
-    bool preorder(const P4::IR::Method *method) override {
-        return method->name != resetName && P4HIRConverter::preorder(method);
-    }
-
-    bool preorder(const P4::IR::AssignmentStatement *assign) override {
-        if (!isReset(assign->right)) return P4HIRConverter::preorder(assign);
-        emitHeaderReset(getLoc(assign), resolveReference(assign->left));
-        return false;
-    }
-
-    bool preorder(const P4::IR::MethodCallExpression *call) override {
-        if (!isReset(call)) return P4HIRConverter::preorder(call);
-        // Def-use simplification can drop a dead assignment but retain its call.
-        if (getParent<P4::IR::MethodCallStatement>()) return false;
-        setValue(call, buildResetValue(getLoc(call), getOrCreateType(call)));
-        return false;
-    }
+    explicit ResetHeaders(const P4::IR::Node *root) : nameGen(root) {}
 };
 
 /** Changes the value of strictStruct in the typeMap */
@@ -286,12 +260,13 @@ int main(int argc, char *const argv[]) {
             passes.addDebugHook(hook, true);
             program = program->apply(passes);
         } else {
-            program = program->apply(PreserveHeaderResets());
-            if (!program || P4::errorCount() > 0) return EXIT_FAILURE;
+            program = program->apply(ResetHeaders(program));
+            if (P4::errorCount() > 0) return EXIT_FAILURE;
+
+            // Apply the front end passes. These are usually fixed.
             P4::FrontEnd fe;
             fe.addDebugHook(hook);
             program = fe.run(options, program);
-            if (!program || P4::errorCount() > 0) return EXIT_FAILURE;
 
             P4::PassManager post({
                 new P4::TypeChecking(nullptr, &typeMap, true),
@@ -325,13 +300,7 @@ int main(int argc, char *const argv[]) {
     llvm::SourceMgr sourceMgr;
     mlir::SourceMgrDiagnosticHandler sourceMgrHandler(sourceMgr, &context);
 
-    auto mod = [&]() {
-        if (options.typeinferenceOnly || options.parseOnly)
-            return P4::P4MLIR::toMLIR(context, program, &typeMap);
-        mlir::OpBuilder builder(&context);
-        FrontEndConverter converter(builder, &typeMap);
-        return P4::P4MLIR::toMLIR(converter, program);
-    }();
+    auto mod = P4::P4MLIR::toMLIR(context, program, &typeMap);
     if (!mod) return EXIT_FAILURE;
 
     if (options.mlirFrontend) {

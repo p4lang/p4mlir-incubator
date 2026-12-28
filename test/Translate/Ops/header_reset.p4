@@ -112,15 +112,25 @@ control Parent(inout H first, inout H second) {
 // PIPE: p4hir.call @inspect (%[[TEMP]])
 // PIPE: %[[VALUE:.*]] = p4hir.read %[[TEMP]]
 // PIPE: p4hir.assign %[[VALUE]], %[[H]]
+// PIPE: p4hir.call @set (%[[H]])
+// PIPE: p4hir.call @relay (%x_out_arg
 control Capture(out bool seen, out H result) {
     H h;
     action inspect(out H x) {
         seen = h.isValid();
         x.setValid();
     }
+    action set(out H x) {
+        x.setValid();
+    }
+    action relay(out H x) {
+        inspect(x);
+    }
     apply {
         h.setValid();
         inspect(h);
+        set(h);
+        relay(h);
         result = h;
     }
 }

@@ -1910,9 +1910,12 @@ void P4HIR::CallOp::getEffects(
         }
     }
 
-    // A nested action can access control storage by symbol, even through another
-    // action. Its explicit operands alone do not bound its memory effects.
-    if (callee.getAction() && callee->getParentOfType<P4HIR::ControlOp>()) {
+    // Actions can access control locals by symbol, possibly through other actions.
+    auto accessesLocals = [](mlir::Operation *op) -> mlir::WalkResult {
+        return mlir::isa<P4HIR::SymToValueOp, P4HIR::CallOp>(op) ? WalkResult::interrupt()
+                                                                 : WalkResult::advance();
+    };
+    if (callee.getAction() && callee->walk(accessesLocals).wasInterrupted()) {
         effects.emplace_back(MemoryEffects::Read::get());
         effects.emplace_back(MemoryEffects::Write::get());
     }

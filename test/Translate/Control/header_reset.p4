@@ -5,12 +5,15 @@
  */
 
 // RUN: p4mlir-translate %s | FileCheck %s
-// RUN: p4mlir-translate --excludeFrontendPasses ResetHeaders %s | FileCheck %s
+// RUN: p4mlir-translate --no-dump %s 2>&1 | FileCheck %s --check-prefix=WARN
+
+// WARN: out parameter 'value' may be uninitialized
 
 header H { bit<8> field; }
 type bit<8> Tag;
 header Tagged { Tag tag; }
 struct Mixed { Tag tag; H h; varbit<32> payload; }
+struct Box<T> { T value; }
 control Pipe(out H result, out bool valid, out H generic, out Tagged element, out H nested);
 parser Parse(in bool again, out H result);
 
@@ -18,12 +21,16 @@ bool observe(out H h) {
     return h.isValid();
 }
 
-void copyOut<T>(out T x, out T y) {
-    y = x;
+void copyOut<T>(out T x, out T x_init) {
+    x_init = x;
 }
 
 void readMixed(out Mixed value, out H result) {
     result = value.h;
+}
+
+bool readBox(out Box<H> box) {
+    return box.value.isValid();
 }
 
 // CHECK-LABEL: p4hir.control @C(
@@ -38,9 +45,8 @@ void readMixed(out Mixed value, out H result) {
 // CHECK: %[[READ:.*]] = p4hir.struct_field_ref %[[ARG]]["__valid"]
 // CHECK: p4hir.read %[[READ]]
 // CHECK: p4hir.assign %{{.*}}, %arg0 : <!H>
-// CHECK: %[[RESET:.*]] = p4hir.const #invalid
-// CHECK: %[[BIT:.*]] = p4hir.struct_field_ref %[[X:[^ ]+]]["__valid"]
-// CHECK: p4hir.assign %[[RESET]], %[[BIT]]
+// CHECK: %[[INIT:.*]] = p4hir.read %{{.*}} : <!H>
+// CHECK: p4hir.assign %[[INIT]], %[[X:[^ ]+]] : <!H>
 // CHECK: %[[COPY:.*]] = p4hir.read %[[X]] : <!H>
 // CHECK: p4hir.assign %[[COPY]], %[[Y:[^ ]+]] : <!H>
 // CHECK: %[[RESULT:.*]] = p4hir.read %[[Y]] : <!H>
@@ -50,7 +56,6 @@ void readMixed(out Mixed value, out H result) {
 // CHECK: %[[INVALID:.*]] = p4hir.const #invalid
 // CHECK: %[[BIT:.*]] = p4hir.struct_field_ref %[[ELT]]["__valid"]
 // CHECK: p4hir.assign %[[INVALID]], %[[BIT]]
-// CHECK: p4hir.struct_field_ref %{{.*}}["nextIndex"]
 // CHECK-NOT: ["tag"]
 // CHECK-NOT: ["payload"]
 // CHECK: %[[HDR:.*]] = p4hir.struct_field_ref %{{.*}}["h"]
@@ -58,6 +63,7 @@ void readMixed(out Mixed value, out H result) {
 // CHECK: %[[BIT:.*]] = p4hir.struct_field_ref %[[HDR]]["__valid"]
 // CHECK: p4hir.assign %[[INVALID]], %[[BIT]]
 // CHECK: p4hir.read %{{.*}} : <!H>
+// CHECK: p4hir.read %{{.*}} : <!Box_H>
 control C(out H result, out bool valid, out H generic, out Tagged element, out H nested) {
     H local;
     H copy = local;
@@ -75,6 +81,10 @@ control C(out H result, out bool valid, out H generic, out Tagged element, out H
 
         Mixed mixed;
         readMixed(mixed, nested);
+
+        Box<H> box;
+        box.value.setValid();
+        valid = valid || readBox(box);
     }
 }
 
