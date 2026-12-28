@@ -1910,6 +1910,16 @@ void P4HIR::CallOp::getEffects(
         }
     }
 
+    // Actions can access control locals by symbol, possibly through other actions.
+    auto accessesLocals = [](mlir::Operation *op) -> mlir::WalkResult {
+        return mlir::isa<P4HIR::SymToValueOp, P4HIR::CallOp>(op) ? WalkResult::interrupt()
+                                                                 : WalkResult::advance();
+    };
+    if (callee.getAction() && callee->walk(accessesLocals).wasInterrupted()) {
+        effects.emplace_back(MemoryEffects::Read::get());
+        effects.emplace_back(MemoryEffects::Write::get());
+    }
+
     // Infer the state for function itself
     if (callee.hasAnnotation("pure")) {
         // no effects

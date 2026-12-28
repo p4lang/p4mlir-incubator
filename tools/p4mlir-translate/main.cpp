@@ -83,6 +83,94 @@ void log_dump(const P4::IR::Node *node, const char *head) {
     }
 }
 
+/// Adds the header resets P4C misses for locals and `out` parameters of functions and actions.
+class ResetHeaders : public P4::Transform, public P4::ResolutionContext {
+    P4::MinimalNameGenerator nameGen;
+    P4::IR::IndexedVector<P4::IR::StatOrDecl> resets, copies;
+
+    const P4::IR::Type *resolveType(const P4::IR::Type *type) {
+        if (P4::errorCount() > 0) return type;
+        if (const auto *name = type->to<P4::IR::Type_Name>())
+            if (const auto *decl = resolvePath(name->path, true))
+                return resolveType(decl->to<P4::IR::Type>());
+        if (const auto *alias = type->to<P4::IR::Type_Typedef>()) return resolveType(alias->type);
+        return type;
+    }
+
+    bool isHeader(const P4::IR::Type *type) {
+        type = resolveType(type);
+        return type->is<P4::IR::Type_Header>() || type->is<P4::IR::Type_HeaderUnion>();
+    }
+
+    bool mayContainHeader(const P4::IR::Type *type) {
+        type = resolveType(type);
+        if (const auto *array = type->to<P4::IR::Type_Array>())
+            return mayContainHeader(array->elementType);
+        if (const auto *list = type->to<P4::IR::Type_BaseList>())
+            return llvm::any_of(list->components, [&](auto *t) { return mayContainHeader(t); });
+        if (const auto *str = type->to<P4::IR::Type_Struct>())
+            return llvm::any_of(str->fields, [&](auto *f) { return mayContainHeader(f->type); });
+        return isHeader(type) || type->is<P4::IR::Type_Var>() ||
+               type->is<P4::IR::Type_Specialized>();
+    }
+
+    void addResets(const P4::IR::Type *type, const P4::IR::Expression *expr,
+                   const P4::IR::Expression *init) {
+        using namespace P4::IR;
+
+        if (isHeader(type)) {
+            resets.push_back(new AssignmentStatement(expr->srcInfo, expr, new Invalid()));
+        } else if (const auto *str = resolveType(type)->to<Type_Struct>()) {
+            for (const auto *field : str->fields)
+                addResets(field->type, new Member(expr, field->name),
+                          new Member(init, field->name));
+        } else if (mayContainHeader(type)) {
+            // There is no invalid value for these, copy a fresh local instead.
+            copies.push_back(new AssignmentStatement(expr->srcInfo, expr, init));
+        }
+    }
+
+    // Self-referencing types are only diagnosed when resolved from within the type.
+    const P4::IR::Node *postorder(P4::IR::Type_Name *name) override {
+        resolvePath(name->path, true);
+        return name;
+    }
+
+    const P4::IR::Node *postorder(P4::IR::Declaration_Variable *decl) override {
+        if (!decl->initializer && !getParent<P4::IR::ForInStatement>() && isHeader(decl->type))
+            decl->initializer = new P4::IR::Invalid();
+        return decl;
+    }
+
+    const P4::IR::Node *postorder(P4::IR::BlockStatement *body) override {
+        using namespace P4::IR;
+
+        const auto *callable = getContext()->node->to<IFunctional>();
+        if (!callable) return body;
+
+        resets.clear();
+        for (const auto *param : callable->getParameters()->parameters) {
+            if (param->direction != Direction::Out) continue;
+
+            copies.clear();
+            ID init(nameGen.newName(param->name + "_init"));
+            addResets(param->type, new PathExpression(param->name), new PathExpression(init));
+            if (copies.empty()) continue;
+
+            copies.insert(copies.begin(), new Declaration_Variable(init, param->type));
+            Vector<Annotation> noWarn{new Annotation(Annotation::noWarnAnnotation,
+                                                     {new StringLiteral("uninitialized-use")})};
+            resets.push_back(new BlockStatement(param->srcInfo, noWarn, copies));
+        }
+        resets.append(body->components);
+        body->components = resets;
+        return body;
+    }
+
+ public:
+    explicit ResetHeaders(const P4::IR::Node *root) : nameGen(root) {}
+};
+
 /** Changes the value of strictStruct in the typeMap */
 class SetStrictStruct : public P4::Inspector {
     P4::TypeMap *typeMap;
@@ -172,6 +260,9 @@ int main(int argc, char *const argv[]) {
             passes.addDebugHook(hook, true);
             program = program->apply(passes);
         } else {
+            program = program->apply(ResetHeaders(program));
+            if (P4::errorCount() > 0) return EXIT_FAILURE;
+
             // Apply the front end passes. These are usually fixed.
             P4::FrontEnd fe;
             fe.addDebugHook(hook);

@@ -125,6 +125,7 @@ action assign_header() {
 // CHECK-LABEL:   p4hir.func action @assign_invalid_header
 action assign_invalid_header() {
   // CHECK:           %[[e:.*]] = p4hir.variable ["e"] : <!Ethernet>
+  // CHECK:           p4hir.assign {{.*}} : <!validity_bit>
   // CHECK:           %[[invalid:.*]] = p4hir.const #invalid
   // CHECK:           %[[__valid_field_ref:.*]] = p4hir.struct_field_ref %[[e]]["__valid"] : <!Ethernet>
   // CHECK:           p4hir.assign %[[invalid]], %[[__valid_field_ref]] : <!validity_bit>

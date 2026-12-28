@@ -5,6 +5,10 @@
  */
 
 // RUN: p4mlir-translate --typeinference-only %s | FileCheck %s
+// RUN: p4mlir-translate --typeinference-only --run-mlir-frontend %s | FileCheck %s --check-prefix=OPT
+
+// OPT-LABEL: p4hir.parser @parserI
+// OPT-NOT: p4hir.variable
 
 extern packet_in {
     void extract<T>(out T hdr);

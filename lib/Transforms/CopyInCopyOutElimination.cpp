@@ -230,7 +230,7 @@ class CopyOutElimination : public mlir::OpRewritePattern<P4HIR::VariableOp> {
                 continue;
             }
 
-            if (mayAlias(aliasee, effect.getValue()))
+            if (!effect.getValue() || mayAlias(aliasee, effect.getValue()))
                 return rewriter.notifyMatchFailure(alias, [&](auto &diag) {
                     diag << aliasee << " may alias " << effect.getValue();
                 });
@@ -341,7 +341,7 @@ class CopyInOutElimination : public mlir::OpRewritePattern<P4HIR::VariableOp> {
                 continue;
             }
 
-            if (mayAlias(aliasee, effect.getValue())) {
+            if (!effect.getValue() || mayAlias(aliasee, effect.getValue())) {
                 return rewriter.notifyMatchFailure(alias, [&](auto &diag) {
                     diag << aliasee << " may alias " << effect.getValue();
                 });

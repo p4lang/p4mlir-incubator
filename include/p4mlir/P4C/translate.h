@@ -430,6 +430,10 @@ class P4HIRConverter : public P4::Inspector, public P4::ResolutionContext {
     mlir::Value emitCmp(const P4::IR::Operation_Relation *relop, P4HIR::CmpOpKind kind);
 
  private:
+    void bindParameters(const P4::IR::ParameterList *params, mlir::Region &body);
+    bool containsHeader(mlir::Type type);
+    mlir::Value buildResetValue(mlir::Location loc, mlir::Type type);
+    void emitHeaderReset(mlir::Location loc, mlir::Value ref);
     mlir::Value emitValidityConstant(mlir::Location loc, P4HIR::ValidityBit validityConstValue);
     void emitHeaderValidityBitAssignOp(mlir::Location loc, mlir::Value header,
                                        P4HIR::ValidityBit validityConstValue);

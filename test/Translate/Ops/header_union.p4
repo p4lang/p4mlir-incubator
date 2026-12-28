@@ -27,6 +27,14 @@ header_union U {
 
 // CHECK-LABEL:   p4hir.func action @header_union_isValid
 // CHECK:           %[[VAL_0:.*]] = p4hir.variable ["u"] : <!U>
+// CHECK:           %[[H1:.*]] = p4hir.struct_field_ref %[[VAL_0]]["h1"]
+// CHECK:           %[[INVALID1:.*]] = p4hir.const #[[$ATTR_INVALID]]
+// CHECK:           %[[BIT1:.*]] = p4hir.struct_field_ref %[[H1]]["__valid"]
+// CHECK:           p4hir.assign %[[INVALID1]], %[[BIT1]]
+// CHECK:           %[[H2:.*]] = p4hir.struct_field_ref %[[VAL_0]]["h2"]
+// CHECK:           %[[INVALID2:.*]] = p4hir.const #[[$ATTR_INVALID]]
+// CHECK:           %[[BIT2:.*]] = p4hir.struct_field_ref %[[H2]]["__valid"]
+// CHECK:           p4hir.assign %[[INVALID2]], %[[BIT2]]
 // CHECK:           %[[VAL_1:.*]] = p4hir.struct_field_ref %[[VAL_0]]["h1"] : <!U>
 // CHECK:           %[[VAL_2:.*]] = p4hir.struct_field_ref %[[VAL_1]]["__valid"] : <!H1>
 // CHECK:           %[[VAL_3:.*]] = p4hir.read %[[VAL_2]] : <!validity_bit>
@@ -63,6 +71,7 @@ action header_union_isValid() {
 
 // CHECK-LABEL:   p4hir.func action @header_setValid
 // CHECK:           %[[VAL_0:.*]] = p4hir.variable ["u"] : <!U>
+// CHECK-COUNT-2:   p4hir.assign {{.*}} : <!validity_bit>
 // CHECK:           %[[VAL_2:.*]] = p4hir.struct_field_ref %[[VAL_0]]["h2"] : <!U>
 // CHECK:           %[[VAL_3:.*]] = p4hir.const #[[$ATTR_INVALID]]
 // CHECK:           %[[VAL_4:.*]] = p4hir.struct_field_ref %[[VAL_2]]["__valid"] : <!H2>
@@ -81,6 +90,7 @@ action header_setValid() {
 
 // CHECK-LABEL:   p4hir.func action @header_setInvalid
 // CHECK:           %[[VAL_0:.*]] = p4hir.variable ["u"] : <!U>
+// CHECK-COUNT-2:   p4hir.assign {{.*}} : <!validity_bit>
 // CHECK:           %[[VAL_2:.*]] = p4hir.struct_field_ref %[[VAL_0]]["h1"] : <!U>
 // CHECK:           %[[VAL_3:.*]] = p4hir.const #[[$ATTR_INVALID]]
 // CHECK:           %[[VAL_4:.*]] = p4hir.struct_field_ref %[[VAL_2]]["__valid"] : <!H1>
@@ -122,6 +132,7 @@ action assign_header() {
 
 // CHECK-LABEL:   p4hir.func action @assign_tuple
 // CHECK:           %[[VAL_0:.*]] = p4hir.variable ["u"] : <!U>
+// CHECK-COUNT-2:   p4hir.assign {{.*}} : <!validity_bit>
 // CHECK:           %[[VAL_2:.*]] = p4hir.struct_field_ref %[[VAL_0]]["h1"] : <!U>
 // CHECK:           %[[VAL_3:.*]] = p4hir.const #[[$ATTR_INVALID]]
 // CHECK:           %[[VAL_4:.*]] = p4hir.struct_field_ref %[[VAL_2]]["__valid"] : <!H1>
@@ -145,6 +156,7 @@ action assign_tuple() {
 
 // CHECK-LABEL:   p4hir.func action @assign_invalid_header
 // CHECK:           %[[VAL_0:.*]] = p4hir.variable ["u"] : <!U>
+// CHECK-COUNT-2:   p4hir.assign {{.*}} : <!validity_bit>
 // CHECK:           %[[VAL_2:.*]] = p4hir.struct_field_ref %[[VAL_0]]["h1"] : <!U>
 // CHECK:           %[[VAL_3:.*]] = p4hir.const #[[$ATTR_INVALID]]
 // CHECK:           %[[VAL_4:.*]] = p4hir.struct_field_ref %[[VAL_2]]["__valid"] : <!H1>
@@ -193,6 +205,7 @@ action init_with_invalid_header_union() {
 
 // CHECK-LABEL:   p4hir.func action @assign_invalid_header_union
 // CHECK:           %[[VAL_0:.*]] = p4hir.variable ["u"] : <!U>
+// CHECK-COUNT-2:   p4hir.assign {{.*}} : <!validity_bit>
 // CHECK:           %[[VAL_1:.*]] = p4hir.struct_field_ref %[[VAL_0]]["h1"] : <!U>
 // CHECK:           %[[VAL_2:.*]] = p4hir.const #[[$ATTR_INVALID]]
 // CHECK:           %[[VAL_3:.*]] = p4hir.struct_field_ref %[[VAL_1]]["__valid"] : <!H1>
